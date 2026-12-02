@@ -6,6 +6,7 @@
 - 이 안내는 `issue-notes` 플러그인만 다룬다. 이 저장소의 다른 플러그인·스킬은 설치하지 않는다.
 - 도구: 사용자가 도구를 말하지 않았으면, 이 컴퓨터에 있는 도구(Claude Code, Codex) 모두에 설치한다. 한쪽을 말했으면 그쪽만.
 - 코드 블록은 블록마다 새 셸에서 돈다고 보고 쓴다. 블록마다 필요한 값을 다시 정한다. 글자 그대로 쓴다.
+- `~/.codex`는 `CODEX_HOME`이 있으면 그 폴더로, `~/.claude`는 `CLAUDE_CONFIG_DIR`이 있으면 그 폴더로 읽는다.
 - 사람용 자세한 설명: [plugins/issue-notes/README.md](../plugins/issue-notes/README.md)
 - 끝나면 8단계처럼 보고한다.
 
@@ -26,7 +27,7 @@ claude --version; codex --version                                # 있는 도구
 
 ```sh
 cd ~ && claude plugin list --json        # issue-notes@agent-plugins 가 있으면 그 enabled 값 = Claude 사용자 범위 상태
-grep -n -A2 'issue-notes@' ~/.codex/config.toml   # [plugins."issue-notes@agent-plugins"] 의 enabled = Codex 사용자 범위 상태
+grep -n -A2 'issue-notes@' "${CODEX_HOME:-$HOME/.codex}/config.toml"   # [plugins."issue-notes@agent-plugins"] 의 enabled = Codex 사용자 범위 상태
 ```
 
 ## 2. 켜기 모양 정하기
