@@ -87,8 +87,9 @@ policy:
 - 훅 명령은 `${CLAUDE_PLUGIN_ROOT}`로 플러그인 폴더를 가리킨다. issue-notes 는 두 파일 모두 이렇게 쓴다.
 - 훅이 실패해도 세션을 막지 않게 한다. `timeout`을 두고 명령 끝에 `|| true`를 붙인다.
 - 파일을 쓰는 훅은 저장소마다 켜는 모양으로 만든다. 켜지 않은 저장소에서는 아무것도 하지 않는다.
-  - Claude: 프로젝트의 `.claude/settings.json`·`.claude/settings.local.json`의 `enabledPlugins`를 본다.
-  - Codex: 프로젝트의 `.codex/config.toml`의 `[plugins."<이름>@agent-plugins"]`를 본다.
+  - 켜기 표시는 프로젝트의 `.claude/settings.json`·`.claude/settings.local.json`의 `enabledPlugins` 하나를 두 도구가 같이 본다.
+  - Codex 는 프로젝트의 `.codex/config.toml`이 말하면(특히 `enabled = false`) 그것을 먼저 본다. Codex 켜기를 저장소에 커밋하라고 안내하지 않는다. 설치 목록만 추가한 사람에게도 그 저장소에서 `marketplace upgrade` 때 깔린다.
+  - Codex 는 신뢰(trust)한 프로젝트에서만 일하게 한다.
   - issue-notes 스크립트의 `plugin_switch`가 본보기다.
 - Codex 는 플러그인 훅을 `/hooks`에서 신뢰해야 돌린다. 훅 정의나 플러그인 내용이 바뀌면 다시 신뢰해야 한다(그 전에는 조용히 건너뛴다). 플러그인 README 에 적는다.
 

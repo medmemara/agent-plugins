@@ -26,7 +26,7 @@ Claude 에서는 `issue-notes:issue-notes`, `issue-notes:context-maintainer`로 
 저장소의 프로젝트 설정이 이 플러그인을 켠 곳에서만 일한다.
 다른 곳에서는 훅이 아무것도 하지 않는다. 파일도 쓰지 않는다. 도구 명령(`status` 등)도 멈춘다.
 
-Claude Code: 저장소의 `.claude/settings.json`(커밋해서 공유) 또는 `.claude/settings.local.json`(나만)에 넣는다.
+저장소는 Claude 설정 한 곳에서 켠다. 이 설정이 두 도구의 공용 "켜기 표시"다. 저장소의 `.claude/settings.json`(커밋해서 공유) 또는 `.claude/settings.local.json`(나만)에 넣는다.
 
 ```json
 {
@@ -36,15 +36,11 @@ Claude Code: 저장소의 `.claude/settings.json`(커밋해서 공유) 또는 `.
 }
 ```
 
-Codex: 저장소의 `.codex/config.toml`에 넣는다.
-
-```toml
-[plugins."issue-notes@agent-plugins"]
-enabled = true
-```
-
-- Codex 는 신뢰한 프로젝트(trusted project)에서만 프로젝트 설정을 읽는다. 메인 체크아웃을 신뢰하면 그 git worktree 도 같이 신뢰된다.
-- worktree 는 다른 폴더다. git 이 무시하는 파일(`.claude/settings.local.json`)은 새 worktree 에 없을 수 있다. worktree 에서도 확실히 켜려면 켜는 설정을 커밋한다.
+- Claude: 이 설정으로 플러그인이 켜진다(사용자 범위에서 꺼 두어도 이 저장소에서는 켜진다).
+- Codex: 사용자 범위에서 플러그인을 켜 둔다. 플러그인이 위 표시를 보고 일한다. 표시가 없는 저장소에서는 훅이 잠깐 돌고 아무것도 안 한다.
+- Codex 는 신뢰(trust)한 프로젝트에서만 일한다. 메인 체크아웃을 신뢰하면 그 git worktree 도 같이 신뢰된다(worktree 를 따로 '안 믿음'으로 두면 그것이 먼저다).
+- Codex 켜기(`.codex/config.toml`의 `[plugins."issue-notes@agent-plugins"] enabled = true`)는 저장소에 커밋하지 않는다. 커밋하면 설치 목록만 추가하고 플러그인은 설치하지 않은 사람도, 그 저장소에서 `codex plugin marketplace upgrade`를 돌릴 때 플러그인이 깔린다(시험으로 확인). 그 저장소에서 Codex 쪽만 끄려면 `.codex/config.toml`에 `enabled = false`를 둔다(이것이 Claude 표시보다 먼저다).
+- worktree 는 다른 폴더다. git 이 무시하는 파일(`.claude/settings.local.json`)은 새 worktree 에 없을 수 있다. worktree 에서도 확실히 켜려면 켜는 설정을 커밋한다. 켜는 설정이 없는 옛 브랜치의 worktree 에서는 꺼진다.
 - 켜는 설정을 커밋해도 팀원에게 설치되지는 않는다. 설치하지 않은 사람에게는 아무것도 보이지 않는다.
 
 ## Claude Code 에 설치
@@ -70,14 +66,8 @@ codex plugin marketplace add medmemara/agent-plugins
 codex plugin add issue-notes@agent-plugins
 ```
 
-1. 권장: 다른 저장소에서는 끄도록 `~/.codex/config.toml`에 넣는다. 켠 저장소의 프로젝트 설정이 다시 켠다.
-
-   ```toml
-   [plugins."issue-notes@agent-plugins"]
-   enabled = false
-   ```
-
-2. 켠 저장소에서 새 세션을 연다.
+1. 사용자 범위에서 켜 둔다(설치하면 켜진다. `~/.codex/config.toml`의 `[plugins."issue-notes@agent-plugins"]`가 `enabled = true`). 다른 저장소에서는 플러그인이 켜기 표시를 보고 아무것도 안 한다.
+2. 켠 저장소(Codex 가 신뢰한 프로젝트)에서 새 세션을 연다.
 3. `/hooks`를 열고 이 플러그인의 훅 5개(SessionStart, UserPromptSubmit, PostToolUse, Stop, SessionEnd)를 모두 신뢰(trust)한다. Codex 는 신뢰하지 않은 플러그인 훅을 조용히 건너뛴다.
 4. 그래도 훅이 안 돌면 `~/.codex/config.toml`의 `[features]`에서 `hooks`가 꺼져 있지 않은지 본다(`hooks = true`). 예전의 `plugin_hooks` 설정은 지금 Codex 에 없다.
 
@@ -130,7 +120,7 @@ codex plugin remove issue-notes@agent-plugins
 for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents/issue-notes-keeper.md" "${CODEX_HOME:-$HOME/.codex}/agents/issue_notes_keeper.toml"; do grep -q '자동 생성 파일' "$f" 2>/dev/null && rm -f "$f"; done
 ```
 
-저장소 안의 `.local/agent-context/`(실행 기록)는 지워도 된다.
+저장소 안의 `.local/agent-context/`(실행 기록)는 지우기 전에 안을 본다. `note-backups/`(커밋 안 한 노트 백업, 지운 worktree 의 노트가 여기에만 있을 수 있다), `adopted/`(adopt-note 가 옮긴 사본), `backups/`(개인 지침·훅 설정 백업)에 남길 것이 없으면 지운다.
 `AGENTS.local.md`는 내 지침이라 남는다. 필요 없으면 자동 인덱스 블록만 지운다.
 
 ## 내 컴퓨터에 쓰는 파일

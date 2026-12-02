@@ -22,7 +22,7 @@ description: issue-notes 플러그인을 켠 저장소에서 에이전트 맥락
 
 ## 켜기와 설치 모양
 
-- 켜기(activation): 저장소의 프로젝트 설정이 켠 곳에서만 일한다. Claude 는 `.claude/settings.json` 또는 `.claude/settings.local.json`의 `enabledPlugins`, Codex 는 `.codex/config.toml`의 `[plugins."issue-notes@agent-plugins"]`. 자세한 것: [플러그인 README](../../README.md).
+- 켜기(activation): 저장소의 프로젝트 설정이 켠 곳에서만 일한다. 켜기 표시는 `.claude/settings.json`(또는 `.claude/settings.local.json`)의 `enabledPlugins` 하나를 두 도구가 같이 본다. Codex 는 사용자 범위에서 플러그인을 켜 두고, Codex 가 신뢰한 프로젝트에서만 일한다. `.codex/config.toml`에 켜기를 커밋하지 않는다(설치 목록만 추가한 사람에게 업그레이드 때 깔린다). Codex 쪽만 끄려면 `.codex/config.toml`에 `enabled = false`. 자세한 것: [플러그인 README](../../README.md).
 - 설치 모양은 스크립트가 어디 있는지로 저절로 정해진다.
   - 플러그인(plugin): Claude Code 나 Codex 에 `issue-notes` 플러그인을 사용자 범위로 설치한 경우. 스킬과 훅이 플러그인에서 온다. 그래서 모든 worktree 에서 돈다(Claude 앱 worktree `.claude/worktrees/`, Codex 앱 worktree `~/.codex/worktrees/`, 손으로 만든 `git worktree add`).
   - 개인용 사본(personal copy, 옛 방식): 스크립트가 `<메인 체크아웃>/.claude/skills/context-maintainer/scripts/`(git 제외)에 있고, 훅은 `.claude/settings.local.json`과 `.codex/hooks.json`에 있다. 그 git 제외 파일이 있는 checkout 에서만 돈다.
@@ -107,7 +107,7 @@ description: issue-notes 플러그인을 켠 저장소에서 에이전트 맥락
 
 - 저장소에 커밋할 수 있는 것:
   - `docs/issues/*/notes.md` (작업 브랜치와 같이)
-  - 켜는 설정: `.claude/settings.json`의 `enabledPlugins`, `.codex/config.toml`의 `[plugins."issue-notes@agent-plugins"]`. 설치는 사람마다 고른다.
+  - 켜는 설정: `.claude/settings.json`의 `enabledPlugins`(두 도구 공용). `.codex/config.toml`은 Codex 쪽만 끌 때만 쓴다. 설치는 사람마다 고른다.
 - 개인 파일(커밋하지 않는다. 훅이 `.git/info/exclude`에 더한다. 모든 worktree 가 같이 쓴다):
   - `AGENTS.local.md` — 개인 규칙 + 자동 인덱스. 없으면 빈 파일로 만든다. 있으면 덮어쓰지 않고 인덱스 블록(`<!-- issue-notes:index:start … -->` ~ `<!-- issue-notes:index:end -->`)만 고친다. 심볼릭 링크면 쓰지 않는다.
   - `CLAUDE.local.md` → `AGENTS.local.md` 링크. `CLAUDE.local.md`가 없을 때만 만든다. 직접 쓰는 `CLAUDE.local.md`가 있으면 두고, 세션 시작 때 훅이 `AGENTS.local.md`를 넣는다.

@@ -329,55 +329,68 @@ def codex_switch_table(text: str) -> Optional[bool]:
 
 def plugin_switch(top: Path, tool: Optional[str]) -> Optional[bool]:
     """이 checkout 의 프로젝트 설정이 이 플러그인을 켰나(True)·껐나(False)·말이 없나(None).
-    Claude: .claude/settings.local.json 이 .claude/settings.json 보다 먼저. Codex: .codex/config.toml.
+    Claude: .claude/settings.local.json 이 .claude/settings.json 보다 먼저.
+    Codex: .codex/config.toml 이 말하면 그것, 없으면 Claude 설정(enabledPlugins)을 두 도구 공용 켜기 표시로 본다.
+    Codex 켜기를 저장소에 커밋하면, 설치 목록만 추가한 사람도 그 저장소에서 `marketplace upgrade` 할 때
+    플러그인이 깔린다(시험으로 확인). 그래서 저장소는 Claude 설정으로 켜고, Codex 는 사용자 설정에서 켜 둔다.
     tool 이 None(명령)이면 둘 중 하나라도 켰으면 켠 것."""
-    vals: List[bool] = []
-    if tool in (None, "claude"):
-        for name in ("settings.local.json", "settings.json"):
-            try:
-                data = json.loads(read_text(top / ".claude" / name) or "{}")
-            except ValueError:
-                continue
-            ep = data.get("enabledPlugins") if isinstance(data, dict) else None
-            hit = [v for k, v in ep.items() if str(k).split("@")[0] == PLUGIN_NAME] if isinstance(ep, dict) else []
-            if hit:
-                vals.append(bool(hit[0]))
-                break
-    if tool in (None, "codex"):
-        v = codex_switch(read_text(top / ".codex" / "config.toml"))
-        if v is not None:
-            vals.append(v)
-    if not vals:
-        return None
-    return any(vals) if tool is None else vals[0]
+    claude = claude_switch(top)
+    codex = codex_switch(read_text(top / ".codex" / "config.toml"))
+    if tool == "claude":
+        return claude
+    if tool == "codex":
+        return codex if codex is not None else claude
+    vals = [v for v in (claude, codex) if v is not None]
+    return any(vals) if vals else None
+
+
+def claude_switch(top: Path) -> Optional[bool]:
+    for name in ("settings.local.json", "settings.json"):
+        try:
+            data = json.loads(read_text(top / ".claude" / name) or "{}")
+        except ValueError:
+            continue
+        ep = data.get("enabledPlugins") if isinstance(data, dict) else None
+        hit = [v for k, v in ep.items() if str(k).split("@")[0] == PLUGIN_NAME] if isinstance(ep, dict) else []
+        if hit:
+            return bool(hit[0])
+    return None
 
 
 def codex_trusts(codex_home: Path, main: Path, top: Optional[Path]) -> bool:
     """Codex 가 이 저장소를 신뢰(trust)하나: config.toml 의 [projects."<경로>"] trust_level = "trusted".
     worktree 는 메인 저장소의 신뢰를 따른다. 신뢰하지 않은 저장소의 프로젝트 설정은 Codex 도 무시하므로 훅도 일하지 않는다
     (사용자 설정에서 플러그인을 켜 둔 사람이 남의 저장소를 열어도 그 저장소 내용이 대화에 들어가지 않게)."""
-    want = set()
-    for p in (main, top):
-        if p is not None:
-            want.update({str(p), str(p.resolve())})
-    text = read_text(codex_home / "config.toml")
+    def names(p: Optional[Path]) -> set:
+        return {str(p), str(p.resolve())} if p is not None else set()
+    levels = codex_trust_levels(read_text(codex_home / "config.toml"))
+    if any(levels.get(n) == "untrusted" for n in names(top)):
+        return False                    # 그 checkout 을 따로 '안 믿음'으로 두었다
+    return any(levels.get(n) == "trusted" for n in names(main) | names(top))
+
+
+def codex_trust_levels(text: str) -> Dict[str, str]:
+    """Codex 설정의 [projects."<경로>"] trust_level 값들."""
     try:
         import tomllib                  # type: ignore[import-not-found]
         projects = tomllib.loads(text).get("projects") or {}
-        return any(k in want and isinstance(v, dict) and v.get("trust_level") == "trusted" for k, v in projects.items())
+        return {str(k): str(v.get("trust_level")) for k, v in projects.items() if isinstance(v, dict)}
     except ImportError:
         pass
     except Exception:
-        return False
+        return {}
+    out: Dict[str, str] = {}
     cur: Optional[str] = None
     for line in text.splitlines():
         s = line.split("#", 1)[0].strip()
         if s.startswith("["):
             m = re.match(r'\[projects\.(["\'])(.+)\1\]$', s)
             cur = m.group(2) if m else None
-        elif cur in want and re.match(r'trust_level\s*=\s*["\']trusted["\']', s):
-            return True
-    return False
+        elif cur is not None:
+            m = re.match(r'trust_level\s*=\s*["\'](\w+)["\']', s)
+            if m:
+                out[cur] = m.group(1)
+    return out
 
 
 def opted_in(main: Path, start: Path, tool: Optional[str] = None) -> bool:
@@ -458,6 +471,8 @@ def safe_cwd() -> str:
 def need_paths() -> Paths:
     """명령용. 켠 저장소 밖에서 부르면 멈춘다. 지금 폴더 다음으로 Claude 가 준 세션 폴더도 본다."""
     P = default_paths([safe_cwd(), os.environ.get("CLAUDE_PROJECT_DIR") or ""])
+    if P is not None and not runtime_ok(P):
+        raise SystemExit(f"실행 기록 폴더가 저장소 밖을 가리키는 링크라 쓰지 않는다: {P.runtime}")
     if P is not None:
         ensure_runtime(P)
     if P is None:
@@ -1013,14 +1028,32 @@ def backup_notes(P: Paths, copies: Dict[str, List[Dict]]) -> None:
 
 
 def apply_index(text: str, block: str) -> str:
-    if INDEX_BLOCK_RE.search(text):
-        return INDEX_BLOCK_RE.sub(lambda _m: block, text, count=1)
+    m = index_match(text)
+    if m:
+        return text[:m.start()] + block + text[m.end():]
     if not text.strip():
         return "## Active Issues\n\n" + block + "\n"
     if re.search(r"^## Active Issues\s*$", text, re.MULTILINE):
         return re.sub(r"^(## Active Issues\s*\n)", lambda m: m.group(1) + "\n" + block + "\n", text,
                       count=1, flags=re.MULTILINE)
     return text.rstrip("\n") + "\n\n## Active Issues\n\n" + block + "\n"
+
+
+def index_match(text: str) -> Optional["re.Match[str]"]:
+    """자동 인덱스 블록: 줄 맨 앞의 표시 한 쌍 중 코드 블록(```) 밖의 첫 번째. 글 속 예시는 아니다."""
+    for m in INDEX_BLOCK_RE.finditer(text):
+        if len(re.findall(r"^\s*```", text[:m.start()], re.MULTILINE)) % 2 == 0:
+            return m
+    return None
+
+
+def strip_index(text: str) -> str:
+    """코드 블록 밖의 자동 인덱스 블록을 모두 뺀다."""
+    while True:
+        m = index_match(text)
+        if not m:
+            return text
+        text = text[:m.start()] + text[m.end():]
 
 
 def write_index(P: Paths, copies: Dict[str, List[Dict]]) -> bool:
@@ -1038,7 +1071,7 @@ def write_index(P: Paths, copies: Dict[str, List[Dict]]) -> bool:
     new = apply_index(text, render_index(P, copies))
     if new == text:
         return False
-    if text.strip() and not INDEX_BLOCK_RE.search(text):
+    if text.strip() and not index_match(text):
         backup_local(P)                 # 사람이 쓰던 파일에 처음 인덱스를 넣기 전에 백업
     now = P.local_md.stat()
     if (now.st_mtime_ns, now.st_size) != (before.st_mtime_ns, before.st_size):
@@ -1253,8 +1286,9 @@ def has_our_hooks(path: Path) -> bool:
 def is_our_hook(obj: object) -> bool:
     """개인용 사본의 훅인가: 그 스크립트 경로와 `hook claude|codex` 가 같이 있어야 한다.
     이름만 같은 다른 사람의 스크립트(예: ~/tools/issue_notes.py sync)는 우리 훅이 아니다."""
-    blob = json.dumps(obj)
-    return bool(re.search(r"\bhook (?:claude|codex)\b", blob)) and any(n in blob for n in HOOK_SCRIPT_NAMES)
+    names = "|".join(re.escape(n) for n in HOOK_SCRIPT_NAMES)
+    pat = re.compile(r"(?:^|[\s\"'/=])(?:" + names + r")[\"']?\s+hook\s+(?:claude|codex)(?=$|[\s;&|)\"'])")
+    return any(pat.search(s) for s in strings(obj))
 
 
 def local_hook_files(P: Paths) -> List[Path]:
@@ -1302,11 +1336,13 @@ def plugin_fingerprint(root: Path) -> str:
     '이 판으로 실제로 돌았나'를 본다."""
     root = root.resolve()
     h = hashlib.sha256(str(root).encode())
-    for rel in (".codex-plugin/plugin.json", "hooks/hooks.codex.json", SCRIPT_IN_PLUGIN, HOOK_IN_PLUGIN):
+    for f in sorted(root.rglob("*")):   # 플러그인 폴더 전체(Codex 는 어느 파일이 바뀌어도 다시 신뢰받게 한다)
+        if "__pycache__" in f.parts or f.name == ".DS_Store" or not f.is_file():
+            continue
         try:
-            h.update(rel.encode() + b"\0" + (root / rel).read_bytes() + b"\0")
+            h.update(str(f.relative_to(root)).encode() + b"\0" + f.read_bytes() + b"\0")
         except OSError:
-            h.update(rel.encode() + b"\0-\0")
+            h.update(str(f.relative_to(root)).encode() + b"\0-\0")
     return h.hexdigest()[:24]
 
 
@@ -1407,9 +1443,10 @@ def clean_personal_hooks(P: Paths, tools: Tuple[str, ...], codex_events: Optiona
             new_text = json.dumps(drop_our_hooks(existing, events), ensure_ascii=False, indent=2) + "\n"
             if raw == new_text:
                 continue
-            keep = P.backups / "hook-configs" / f"{stamp()}-{re.sub(r'[^A-Za-z0-9_.-]', '_', str(f))}"
-            keep.parent.mkdir(parents=True, exist_ok=True)
+            keep = private_dir(P.backups / "hook-configs") / f"{stamp()}-{re.sub(r'[^A-Za-z0-9_.-]', '_', str(f))}"
             keep.write_text(raw, encoding="utf-8")      # 지우기 전에 원본 설정을 남긴다
+            with contextlib.suppress(OSError):
+                os.chmod(keep, 0o600)
             try:
                 now = f.stat()
             except OSError:
@@ -1496,6 +1533,25 @@ def add_exclude_lines(P: Paths, patterns: List[str]) -> List[str]:
     with open(P.exclude, "a", encoding="utf-8") as f:
         f.write("\n".join(add) + "\n")
     return [".git/info/exclude 에 " + ", ".join(missing)]
+
+
+def private_dir(path: Path) -> Path:
+    """나만 읽는 폴더(0700). 백업에는 개인 설정·지침이 들어간다."""
+    path.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o700)
+    return path
+
+
+def runtime_ok(P: Paths) -> bool:
+    """실행 기록 폴더(.local/agent-context)가 저장소 안에 있나. 링크로 밖을 가리키면 쓰지 않는다."""
+    with contextlib.suppress(OSError, RuntimeError):
+        for d in (P.main / ".local", P.runtime):
+            if d.exists() or d.is_symlink():
+                if not is_within(d, P.main):
+                    return False
+        return True
+    return False
 
 
 def ensure_runtime(P: Paths) -> None:
@@ -1784,7 +1840,7 @@ def lint(P: Paths, cwd: Optional[Path] = None, copies: Optional[Dict[str, List[D
     # 4) 이슈 노트
     if copies is None:
         copies = collect_notes(P)
-    if not INDEX_BLOCK_RE.search(read_text(P.local_md)):
+    if not index_match(read_text(P.local_md)):
         warn("AGENTS.local.md 에 자동 인덱스 블록이 없다 → `index`.")
     for name, cs in copies.items():
         best = cs[0]
@@ -2450,6 +2506,8 @@ def run_hook(tool: str) -> int:
             data = {}
         event = str(data.get("hook_event_name") or "")
         P = default_paths(hook_starts(tool, data), tool)
+        if P is not None and not runtime_ok(P):
+            P = None                    # 실행 기록 폴더가 저장소 밖을 가리킨다: 아무것도 쓰지 않는다
         if P is not None:
             ensure_runtime(P)
         out = handle_hook(P, tool, data) if P is not None else None   # 플러그인인데 켠 저장소 밖: 아무것도 안 한다
@@ -2498,8 +2556,10 @@ def safe_notes_dir(top: Path) -> Path:
 def backup_local(P: Paths) -> None:
     if not P.local_md.is_file():
         return
-    P.backups.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(P.local_md, P.backups / f"AGENTS.local.md.{stamp()}")
+    dst = private_dir(P.backups) / f"AGENTS.local.md.{stamp()}"
+    shutil.copy2(P.local_md, dst)
+    with contextlib.suppress(OSError):
+        os.chmod(dst, 0o600)
     for old in sorted(P.backups.glob("AGENTS.local.md.*"))[:-BACKUP_KEEP]:
         with contextlib.suppress(OSError):
             old.unlink()
@@ -2710,7 +2770,7 @@ def cmd_local_write(args: argparse.Namespace) -> int:
             raise SystemExit("그새 개인 지침이 바뀌었다(다른 세션의 add-rule 등). 지금 내용을 다시 읽고 초안에 합친 뒤, "
                              "새 `local-hash` 값으로 다시 쓴다.")
         backup_local(P)
-        new = apply_index(INDEX_BLOCK_RE.sub("", draft).rstrip("\n") + "\n",
+        new = apply_index(strip_index(draft).rstrip("\n") + "\n",
                           render_index(P, collect_notes(P)))
         new = re.sub(r"\n{3,}", "\n\n", new)
         atomic_write(P.local_md, new)
@@ -2722,7 +2782,7 @@ def cmd_local_write(args: argparse.Namespace) -> int:
 
 def local_hash(text: str) -> str:
     """개인 지침에서 자동 인덱스를 뺀 부분의 해시. local-write --expect 로 '그새 바뀜'을 잡는다."""
-    return hashlib.sha256(INDEX_BLOCK_RE.sub("", text).encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(strip_index(text).encode("utf-8")).hexdigest()[:12]
 
 
 def cmd_local_hash(_args: argparse.Namespace) -> int:
@@ -2892,7 +2952,7 @@ def retire_personal(P: Paths, force: bool = False, legacy_skills: Tuple[str, ...
                 new = re.sub(r"(?<![\w-])" + re.escape(old_name) + r"(?![\w-])", lambda _m, n=new_name: n, new)
             legacy_marks = [f"<!-- {prefix}:index:" for prefix in legacy_index if f"<!-- {prefix}:index:start" in new]
             if legacy_marks:            # 플러그인이 먼저 붙인 새 인덱스 블록은 지우고 옛 블록을 새 이름으로 쓴다
-                new = INDEX_BLOCK_RE.sub("", new)
+                new = strip_index(new)
                 for mark in legacy_marks:
                     new = new.replace(mark, "<!-- issue-notes:index:")
                 new = drop_empty_duplicate_heading(new, "## Active Issues")
@@ -3177,6 +3237,8 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
                                             ".claude/settings.local.json": {"enabledPlugins": {f"{PLUGIN_NAME}@m": False}}}),
                             ("codex", {".codex/config.toml": f'[plugins."{PLUGIN_NAME}@m"]\nenabled = true\n'}),
                             ("codex_off", {".codex/config.toml": f'[plugins."{PLUGIN_NAME}@m"]\nenabled = false\n'}),
+                            ("claude_but_codex_off", {".claude/settings.json": {"enabledPlugins": {f"{PLUGIN_NAME}@m": True}},
+                                                      ".codex/config.toml": f'[plugins."{PLUGIN_NAME}@m"]\nenabled = false\n'}),
                             ("other_plugin", {".claude/settings.json": {"enabledPlugins": {"x@m": True}}}),
                             ("none", {})):
             d = tmp / "switch" / name
@@ -3185,10 +3247,12 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
                 (d / rel).parent.mkdir(parents=True, exist_ok=True)
                 (d / rel).write_text(body if isinstance(body, str) else json.dumps(body))
             sw[name] = (opted_in(d, d, "claude"), opted_in(d, d, "codex"), opted_in(d, d / "깊은 폴더", None))
-        check(sw == {"claude": (True, False, True), "claude_off": (False, False, False), "codex": (False, True, True),
-                     "codex_off": (False, False, False), "other_plugin": (False, False, False), "none": (False, False, False)}
+        check(sw == {"claude": (True, True, True), "claude_off": (False, False, False), "codex": (False, True, True),
+                     "codex_off": (False, False, False), "claude_but_codex_off": (True, False, True),
+                     "other_plugin": (False, False, False), "none": (False, False, False)}
               and opted_in(pm, pwt, "claude") and opted_in(pm, pwt, "codex"),
-              "켜기 판정: 저장소 설정이 켠 도구에서만, local 이 먼저, worktree 는 커밋한 설정을 따름")
+              "켜기 판정: Claude 설정(enabledPlugins)은 두 도구 공용 표시, Codex 설정이 말하면 그것이 먼저, local 이 먼저, "
+              "worktree 는 커밋한 설정을 따름")
         forms = [f'[plugins."{PLUGIN_NAME}@m"] # 주석\nenabled = true\n',
                  f'plugins."{PLUGIN_NAME}@m".enabled = true\n',
                  f'[plugins]\n"{PLUGIN_NAME}@m" = {{ enabled = true }}\n',
@@ -3354,9 +3418,16 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         rpc = subprocess.run([sys.executable, str(pscript2), "hook", "codex"], cwd=str(pwt), capture_output=True, text=True,
                              input=json.dumps({"hook_event_name": "PostToolUse", "session_id": "pq", "cwd": str(conly),
                                                "tool_name": "Bash", "tool_input": {"command": "ls"}}), env=penv, timeout=120)
-        check(rx.returncode == 0 and rx.stdout == "" and not (conly / "AGENTS.local.md").exists()
-              and not (conly / ".local").exists() and state_path(PL, "codex", "pq").is_file(),
-              "Codex 훅: 그 도구를 켠 저장소에서만 일하고(Claude 만 켰으면 아님), 명령의 작업 폴더가 아니라 세션 폴더 저장소에 셈")
+        saved_cfg0 = read_text(home2 / ".codex" / "config.toml")
+        (home2 / ".codex" / "config.toml").write_text(saved_cfg0 + f'[projects."{conly.resolve()}"]\ntrust_level = "trusted"\n')
+        rx2 = subprocess.run([sys.executable, str(pscript2), "hook", "codex"], cwd=str(conly), capture_output=True, text=True,
+                             input=json.dumps({"hook_event_name": "SessionStart", "session_id": "pz2", "cwd": str(conly)}),
+                             env=penv, timeout=120)
+        (home2 / ".codex" / "config.toml").write_text(saved_cfg0)
+        check(rx.returncode == 0 and rx.stdout == "" and "[개인 지침]" in rx2.stdout and (conly / "AGENTS.local.md").exists()
+              and state_path(PL, "codex", "pq").is_file(),
+              "Codex 훅: 저장소가 Claude 설정으로만 켜도 Codex 가 신뢰하면 일함(신뢰 전에는 아님), "
+              "명령의 작업 폴더가 아니라 세션 폴더 저장소에 셈")
         mixed = [p for p in lint(PL, pwt) if "예전 개인용 설치" in p.msg]
         left0 = personal_leftovers(PL)
         try:
@@ -3575,6 +3646,42 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
             os.environ["ISSUE_NOTES_PLUGIN_ROOT"] = ""
         check(refused_trk and read_text(PK.local_md) == "# 팀이 커밋한 파일\n" and not write_index(PK, {}),
               "add-rule·인덱스: git 이 관리하는 AGENTS.local.md 는 고치지 않음")
+        wt_untr = home2 / ".codex" / "config.toml"
+        saved_cfg1 = read_text(wt_untr)
+        wt_untr.write_text(saved_cfg1 + f'[projects."{pwt.resolve()}"]\ntrust_level = "untrusted"\n')
+        untr_wt = codex_trusts(home2 / ".codex", pm.resolve(), pwt)
+        wt_untr.write_text(saved_cfg1)
+        check(not untr_wt and codex_trusts(home2 / ".codex", pm.resolve(), pwt),
+              "Codex 신뢰: 메인을 믿어도 worktree 를 따로 '안 믿음'으로 두면 그것이 먼저")
+        check(is_our_hook({"command": "'/a b/.claude/skills/context-maintainer/scripts/issue_notes.py' hook claude || true"})
+              and not is_our_hook({"command": "python3 ~/t/issue_notes.py hook claude"})
+              and not is_our_hook({"command": "my-context-maintainer/scripts/issue_notes.py hook claude"}),
+              "개인 훅 판별: 개인 사본 경로 + hook claude|codex 모양만(이름만 같은 다른 스크립트는 아님)")
+        hc_backups = sorted((PL.backups / "hook-configs").glob("*")) if (PL.backups / "hook-configs").is_dir() else []
+        lm_backups = sorted(PL.backups.glob("AGENTS.local.md.*"))
+        check(hc_backups and all((f.stat().st_mode & 0o777) == 0o600 for f in hc_backups + lm_backups)
+              and (PL.backups.stat().st_mode & 0o777) == 0o700,
+              "백업: 개인 설정·지침 백업은 나만 읽게(파일 0600, 폴더 0700)")
+        outside = tmp / "밖 실행 기록"
+        outside.mkdir()
+        lr = tmp / "link runtime repo"
+        (lr / ".claude").mkdir(parents=True)
+        run("git", "init", "-q", "-b", "main", cwd=lr)
+        (lr / ".claude" / "settings.json").write_text(json.dumps({"enabledPlugins": {f"{PLUGIN_NAME}@m": True}}))
+        (lr / ".local").symlink_to(outside)
+        rl = subprocess.run([sys.executable, str(pscript), "hook", "claude"], cwd="/", capture_output=True, text=True,
+                            input=json.dumps({"hook_event_name": "SessionStart", "session_id": "pl", "cwd": str(lr)}),
+                            env=dict(penv, CLAUDE_PROJECT_DIR=str(lr)), timeout=120)
+        check(rl.returncode == 0 and rl.stdout == "" and not any(outside.iterdir()),
+              "실행 기록 폴더가 링크로 저장소 밖을 가리키면 훅은 아무것도 쓰지 않음")
+        fp0 = plugin_fingerprint(plug2)
+        kp = plug2 / "skills" / "context-maintainer" / "subagents" / "keeper.md"
+        kp.write_text(read_text(kp) + "\n바뀜\n", encoding="utf-8")
+        check(plugin_fingerprint(plug2) != fp0, "판 구별: 기록 담당 정의 등 플러그인의 어느 파일이 바뀌어도 다른 판")
+        fenced = "# 개인\n\n```md\n<!-- issue-notes:index:start 예시 -->\n- 예\n<!-- issue-notes:index:end -->\n```\n"
+        check(apply_index(fenced, "BLOCK") == fenced.rstrip("\n") + "\n\n## Active Issues\n\nBLOCK\n"
+              and strip_index(fenced) == fenced,
+              "인덱스: 코드 블록(```) 안의 표시 예시는 건드리지 않음")
         root = plugin_root_of(Path(__file__).resolve())
         if root is not None:
             hc = json.loads(read_text(root / "hooks" / "hooks.json") or "{}")
