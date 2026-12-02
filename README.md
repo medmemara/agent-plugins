@@ -10,13 +10,27 @@ Each plugin folder carries a manifest for each tool and shares one `skills/` fol
 This repository is also a marketplace named `agent-plugins` for both tools.
 Plugins with hooks are opt-in per repository: they do nothing until a repository's project settings enable them.
 Current plugin: `issue-notes` — keeps per-issue investigation notes in `docs/issues/` and maintains personal agent context (index, turn-end checkpoint, keeper subagent).
+To install with an agent, ask it: "Read https://github.com/medmemara/agent-plugins and install the <plugin> plugin in this repository." The agent follows `install/<plugin>.md` for that plugin only.
 Docs are written in Korean. License: MIT.
+
+## 에이전트에게 설치 맡기기
+
+Claude Code 나 Codex 에게 이렇게 말하면 된다.
+
+> https://github.com/medmemara/agent-plugins 를 읽고 issue-notes 플러그인을 이 저장소에 설치해 줘.
+
+에이전트에게:
+
+- 아래 표에서 사용자가 말한 플러그인을 찾고, 그 줄의 "에이전트용 설치 안내"만 위에서부터 따른다.
+- 사용자가 말하지 않은 플러그인·스킬은 설치하지 않는다.
+- 플러그인 이름을 말하지 않았으면 표를 보여 주고 무엇을 설치할지 묻는다.
+- 웹에서 읽을 때는 요약하는 도구 말고 raw 파일을 그대로 받는다: `curl -fsSL https://raw.githubusercontent.com/medmemara/agent-plugins/main/install/<플러그인>.md`. 안내의 코드 블록은 글자 그대로 쓴다.
 
 ## 플러그인
 
-| 이름 | 하는 일 |
-| --- | --- |
-| [issue-notes](plugins/issue-notes/README.md) | 조사·작업 상태를 이슈 노트(`docs/issues/`)로 남기고, 개인 맥락(개인 지침, 진행 중 이슈 목록, 턴 끝 점검)을 관리한다. |
+| 이름 | 하는 일 | 에이전트용 설치 안내 | 사람용 설명 |
+| --- | --- | --- | --- |
+| issue-notes | 조사·작업 상태를 이슈 노트(`docs/issues/`)로 남기고, 개인 맥락(개인 지침, 진행 중 이슈 목록, 턴 끝 점검)을 관리한다. | [install/issue-notes.md](install/issue-notes.md) | [plugins/issue-notes/README.md](plugins/issue-notes/README.md) |
 
 단독 스킬(standalone skill)은 [skills/](skills/README.md)에 둔다. 지금은 없다.
 
@@ -96,7 +110,8 @@ plugins/<이름>/
   .codex-plugin/plugin.json         Codex 이름표(version, skills, hooks)
   skills/<스킬>/SKILL.md            두 도구가 같이 쓰는 스킬
   hooks/                            도구별 훅 파일(선택)
-  README.md
+  README.md                         사람용 설명
+install/<이름>.md                   에이전트용 설치 안내(플러그인마다 하나)
 skills/<이름>/SKILL.md              플러그인 없이 쓰는 단독 스킬
 scripts/check.sh                    저장소 검사
 docs/adding-a-plugin.md             플러그인 더하는 법

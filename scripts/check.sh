@@ -36,6 +36,10 @@ for name in dirs:
             bad.append(f"{d}: {label} 이름표 name 이 폴더 이름과 다르다({man.get('name')})")
     if xm is not None and not xm.get("version"):
         bad.append(f"{d}: Codex 이름표에 version 이 없다")
+    if not (root / "install" / f"{name}.md").is_file():
+        bad.append(f"{name}: 에이전트용 설치 안내 install/{name}.md 가 없다")
+    elif f"install/{name}.md" not in (root / "README.md").read_text(encoding="utf-8"):
+        bad.append(f"{name}: README 플러그인 표에 install/{name}.md 링크가 없다")
     if name not in claude_names:
         bad.append(f"{name}: .claude-plugin/marketplace.json 에 없다")
     elif claude_names[name].get("source") != f"./plugins/{name}":
