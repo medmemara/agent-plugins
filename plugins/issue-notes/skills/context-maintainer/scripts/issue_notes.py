@@ -330,9 +330,10 @@ def codex_switch_table(text: str) -> Optional[bool]:
 def plugin_switch(top: Path, tool: Optional[str]) -> Optional[bool]:
     """이 checkout 의 프로젝트 설정이 이 플러그인을 켰나(True)·껐나(False)·말이 없나(None).
     Claude: .claude/settings.local.json 이 .claude/settings.json 보다 먼저.
-    Codex: .codex/config.toml 이 말하면 그것, 없으면 Claude 설정(enabledPlugins)을 두 도구 공용 켜기 표시로 본다.
-    Codex 켜기를 저장소에 커밋하면, 설치 목록만 추가한 사람도 그 저장소에서 `marketplace upgrade` 할 때
-    플러그인이 깔린다(시험으로 확인). 그래서 저장소는 Claude 설정으로 켜고, Codex 는 사용자 설정에서 켜 둔다.
+    Codex: .codex/config.toml 이 말하면 그것, 없으면 Claude 설정(enabledPlugins)을 켜기 표시로 본다.
+    권장 모양은 두 도구 모두 사용자 범위에서 끄고 저장소 설정으로 켜는 것이다. 그러면 Codex 는 저장소의
+    .codex/config.toml 이 켠 곳에서만 플러그인을 싣는다. Claude 표시를 보는 것은 Codex 를 사용자 범위에서
+    켜 둔 사람을 위한 것이다(예전 안내).
     tool 이 None(명령)이면 둘 중 하나라도 켰으면 켠 것."""
     claude = claude_switch(top)
     codex = codex_switch(read_text(top / ".codex" / "config.toml"))

@@ -55,26 +55,36 @@ Codex 는 플러그인 훅이 바뀌면 `/hooks`에서 다시 신뢰(trust)한�
 ## 저장소마다 켜기
 
 훅(hook)이 있는 플러그인은 아무 저장소에서나 돌면 곤란하다.
-그래서 이 저장소의 플러그인은 "사용자 범위로 설치하고, 저장소마다 켠다"는 모양을 권한다.
+그래서 이 저장소의 플러그인은 "사용자 범위로 설치하고, 사용자 범위에서는 끄고, 저장소마다 켠다"는 모양을 권한다.
+그러면 켠 저장소에서만 플러그인(스킬·훅)이 실린다. 다른 저장소에서는 스킬 목록에도 안 보인다.
 
 1. 사용자 범위(user scope)로 설치한다. 로컬 범위(`settings.local.json`)는 그 폴더에만 켜져서 다른 git worktree 에서는 꺼진다. 프로젝트 범위는 커밋하는 팀 설정(`.claude/settings.json`)을 바꾼다.
-2. 저장소는 Claude 설정 한 곳에서 켠다. 이 저장소의 플러그인은 이 설정을 두 도구의 공용 "켜기 표시"로 읽는다. `.claude/settings.json`(커밋해서 공유) 또는 `.claude/settings.local.json`(나만):
+2. 사용자 범위에서는 끈다.
+   - Claude: `claude plugin disable <플러그인>@agent-plugins --scope user`
+   - Codex: `~/.codex/config.toml`의 `[plugins."<플러그인>@agent-plugins"]`에서 `enabled = false`
+3. 쓰려는 저장소에서 도구마다 켠다. 커밋하면 팀이 같이 쓴다. 프로젝트 설정이 사용자 설정보다 앞선다.
+   - Claude: `.claude/settings.json`(커밋해서 공유) 또는 `.claude/settings.local.json`(나만)
 
-   ```json
-   {
-     "enabledPlugins": {
-       "<플러그인>@agent-plugins": true
+     ```json
+     {
+       "enabledPlugins": {
+         "<플러그인>@agent-plugins": true
+       }
      }
-   }
-   ```
+     ```
 
-3. 도구별로 사용자 범위를 이렇게 둔다.
-   - Claude: 사용자 범위에서는 꺼 둔다(권장). `claude plugin disable <플러그인>@agent-plugins --scope user`. 프로젝트 설정이 사용자 설정보다 앞서서, 위 표시가 있는 저장소에서만 켜진다. 다른 저장소에서는 아예 실리지 않는다.
-   - Codex: 사용자 범위에서 켜 둔다(설치하면 켜진다). 플러그인이 위 표시를 보고, 표시가 없는 저장소에서는 아무것도 하지 않는다(훅이 잠깐 돌고 끝난다). Codex 는 신뢰(trust)한 프로젝트에서만 일한다.
+   - Codex: `.codex/config.toml`(커밋해서 공유). Codex 는 신뢰(trust)한 프로젝트에서만 이 파일을 읽는다.
 
-저장소에 Codex 켜기(`.codex/config.toml`의 `[plugins."<플러그인>@agent-plugins"] enabled = true`)는 커밋하지 않는다. 커밋하면 설치 목록만 추가하고 플러그인은 설치하지 않은 사람도, 그 저장소에서 `codex plugin marketplace upgrade`를 돌릴 때 플러그인이 깔린다(시험으로 확인). 반대로 그 저장소에서 Codex 쪽만 끄려면 `.codex/config.toml`에 `enabled = false`를 둔다.
+     ```toml
+     [plugins."<플러그인>@agent-plugins"]
+     enabled = true
+     ```
 
-Claude 켜기 표시를 커밋해도 팀원에게 설치되지는 않는다. 설치하지 않은 사람에게는 아무것도 보이지 않는다.
+켜는 설정을 커밋하면 팀원에게 이렇게 된다.
+
+- Claude: 플러그인을 설치하지 않은 사람에게는 아무 일도 없다.
+- Codex: 이 설치 목록을 추가한 사람은 그 저장소에서 `codex plugin marketplace upgrade`를 돌릴 때 플러그인이 깔리고 켜진다(Codex 공식 동작, 시험으로도 확인). 목록을 추가하지 않은 사람에게는 아무 일도 없다. 원하지 않으면 목록을 뺀다: `codex plugin marketplace remove agent-plugins`.
+- 그 저장소에서 Codex 쪽만 끄려면 `.codex/config.toml`에 `enabled = false`를 둔다.
 
 ## 구조
 
