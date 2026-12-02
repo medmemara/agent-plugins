@@ -1,0 +1,7 @@
+interface:
+  display_name: "Issue Notes"
+  short_description: "이슈 조사·작업 상태를 docs/issues 노트로 읽고 남기기"
+  default_prompt: "Use $issue-notes to read or record the issue state, delegating writes to the issue_notes_keeper agent."
+
+policy:
+  allow_implicit_invocation: true

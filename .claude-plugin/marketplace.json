@@ -1,0 +1,16 @@
+{
+  "name": "agent-plugins",
+  "owner": {
+    "name": "medmemara",
+    "url": "https://github.com/medmemara"
+  },
+  "description": "Claude Code 와 Codex 에서 같이 쓰는 플러그인·스킬 모음.",
+  "plugins": [
+    {
+      "name": "issue-notes",
+      "source": "./plugins/issue-notes",
+      "description": "이슈 노트와 개인 맥락 관리(개인 인덱스, 턴 끝 맥락 점검 훅, 기록 담당). 저장소 설정으로 켠 곳에서만 일한다.",
+      "category": "development"
+    }
+  ]
+}

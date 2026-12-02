@@ -1,0 +1,20 @@
+{
+  "name": "agent-plugins",
+  "interface": {
+    "displayName": "Agent Plugins"
+  },
+  "plugins": [
+    {
+      "name": "issue-notes",
+      "source": {
+        "source": "local",
+        "path": "./plugins/issue-notes"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

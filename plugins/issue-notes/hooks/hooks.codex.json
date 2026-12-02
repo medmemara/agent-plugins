@@ -1,0 +1,62 @@
+{
+  "description": "issue-notes context hooks (codex).",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook codex || true",
+            "timeout": 20,
+            "statusMessage": "개인 맥락 불러오는 중",
+            "additionalContextLimit": 20000
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook codex || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook codex || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook codex || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook codex || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

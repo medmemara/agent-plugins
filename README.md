@@ -1,0 +1,105 @@
+# agent-plugins
+
+Claude Code 와 Codex 에서 같이 쓰는 플러그인(plugin)과 스킬(skill)을 모은 개인 저장소다.
+한 플러그인 폴더가 두 도구의 이름표(manifest)를 같이 가진다. 스킬 파일은 두 도구가 같이 쓴다.
+
+## English summary
+
+A personal collection of plugins and skills that work in both Claude Code and Codex.
+Each plugin folder carries a manifest for each tool and shares one `skills/` folder.
+This repository is also a marketplace named `agent-plugins` for both tools.
+Plugins with hooks are opt-in per repository: they do nothing until a repository's project settings enable them.
+Current plugin: `issue-notes` — keeps per-issue investigation notes in `docs/issues/` and maintains personal agent context (index, turn-end checkpoint, keeper subagent).
+Docs are written in Korean. License: MIT.
+
+## 플러그인
+
+| 이름 | 하는 일 |
+| --- | --- |
+| [issue-notes](plugins/issue-notes/README.md) | 조사·작업 상태를 이슈 노트(`docs/issues/`)로 남기고, 개인 맥락(개인 지침, 진행 중 이슈 목록, 턴 끝 점검)을 관리한다. |
+
+단독 스킬(standalone skill)은 [skills/](skills/README.md)에 둔다. 지금은 없다.
+
+## 설치 목록(marketplace) 더하기
+
+이 저장소가 설치 목록이다. 이름은 두 도구 모두 `agent-plugins`다.
+
+Claude Code:
+
+```sh
+claude plugin marketplace add medmemara/agent-plugins
+claude plugin install <플러그인>@agent-plugins --scope user
+```
+
+Codex:
+
+```sh
+codex plugin marketplace add medmemara/agent-plugins
+codex plugin add <플러그인>@agent-plugins
+```
+
+갱신:
+
+```sh
+claude plugin marketplace update agent-plugins
+claude plugin update <플러그인>@agent-plugins
+codex plugin marketplace upgrade agent-plugins
+codex plugin add <플러그인>@agent-plugins
+```
+
+목록만 갱신하면 설치된 판은 그대로다. 그래서 플러그인도 다시 받는다(Claude `plugin update`, Codex `plugin add`).
+Claude 는 갱신 뒤 `/reload-plugins`를 하거나 새 세션을 연다.
+Codex 는 플러그인 훅이 바뀌면 `/hooks`에서 다시 신뢰(trust)한다.
+플러그인마다 더 할 일이 있으면 그 플러그인 README 에 적는다.
+
+## 저장소마다 켜기
+
+훅(hook)이 있는 플러그인은 아무 저장소에서나 돌면 곤란하다.
+그래서 이 저장소의 플러그인은 "사용자 범위로 설치하고, 저장소마다 켠다"는 모양을 권한다.
+
+1. 사용자 범위(user scope)로 설치한다. 프로젝트·로컬 범위는 한 폴더에 묶여서 git worktree 에서 켜지지 않는다.
+2. 권장: 사용자 범위에서는 꺼 둔다. 다른 저장소에서는 아예 실리지 않는다(훅이 도구를 쓸 때마다 잠깐 돌지도 않는다).
+   - Claude: `claude plugin disable <플러그인>@agent-plugins --scope user`
+   - Codex: `~/.codex/config.toml`에 `[plugins."<플러그인>@agent-plugins"]`와 `enabled = false`
+3. 쓰려는 저장소의 프로젝트 설정에서 켠다. 프로젝트 설정이 사용자 설정보다 앞선다.
+
+Claude Code — `.claude/settings.json`(커밋해서 공유) 또는 `.claude/settings.local.json`(나만):
+
+```json
+{
+  "enabledPlugins": {
+    "<플러그인>@agent-plugins": true
+  }
+}
+```
+
+Codex — `.codex/config.toml`(Codex 는 신뢰한 프로젝트에서만 이 파일을 읽는다):
+
+```toml
+[plugins."<플러그인>@agent-plugins"]
+enabled = true
+```
+
+켜는 설정을 커밋해도 팀원에게 설치되지는 않는다. 설치하지 않은 사람에게는 아무것도 보이지 않는다.
+
+## 구조
+
+```text
+.claude-plugin/marketplace.json     Claude Code 설치 목록
+.agents/plugins/marketplace.json    Codex 설치 목록
+plugins/<이름>/
+  .claude-plugin/plugin.json        Claude Code 이름표
+  .codex-plugin/plugin.json         Codex 이름표(version, skills, hooks)
+  skills/<스킬>/SKILL.md            두 도구가 같이 쓰는 스킬
+  hooks/                            도구별 훅 파일(선택)
+  README.md
+skills/<이름>/SKILL.md              플러그인 없이 쓰는 단독 스킬
+scripts/check.sh                    저장소 검사
+docs/adding-a-plugin.md             플러그인 더하는 법
+```
+
+새 플러그인을 더하는 법: [docs/adding-a-plugin.md](docs/adding-a-plugin.md)
+
+## 라이선스
+
+MIT. [LICENSE](LICENSE)를 본다.

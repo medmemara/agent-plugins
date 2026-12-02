@@ -1,0 +1,7 @@
+interface:
+  display_name: "Context Maintainer"
+  short_description: "개인 맥락(지침·노트·훅)을 자동 관리하고 정리"
+  default_prompt: "Use $context-maintainer for the turn-end context checkpoint or a cleanup pass."
+
+policy:
+  allow_implicit_invocation: true
