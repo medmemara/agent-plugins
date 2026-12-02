@@ -83,8 +83,8 @@ HTML_COMMENT_RE = re.compile(r"(`[^`\n]*`)|<!--.*?-->\s*", re.DOTALL)   # 인라
 TERRA_RE = re.compile(r"gpt-(\d+(?:\.\d+)*)-terra")
 INDEX_START = "<!-- issue-notes:index:start 훅이 자동으로 만든다. 직접 고치지 않는다. -->"
 INDEX_END = "<!-- issue-notes:index:end -->"
-INDEX_BLOCK_RE = re.compile(r"<!-- issue-notes:index:start.*?-->.*?<!-- issue-notes:index:end -->",
-                            re.DOTALL)
+INDEX_BLOCK_RE = re.compile(r"^<!-- issue-notes:index:start.*?-->.*?^<!-- issue-notes:index:end -->",
+                            re.DOTALL | re.MULTILINE)   # 줄 맨 앞의 표시만(글 속 예시·인용은 건드리지 않는다)
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"}
 SHELL_TOOLS = {"Bash", "shell", "local_shell", "exec_command"}   # Codex 셸·unified exec 도 Bash 로 잡힌다
@@ -352,6 +352,34 @@ def plugin_switch(top: Path, tool: Optional[str]) -> Optional[bool]:
     return any(vals) if tool is None else vals[0]
 
 
+def codex_trusts(codex_home: Path, main: Path, top: Optional[Path]) -> bool:
+    """Codex 가 이 저장소를 신뢰(trust)하나: config.toml 의 [projects."<경로>"] trust_level = "trusted".
+    worktree 는 메인 저장소의 신뢰를 따른다. 신뢰하지 않은 저장소의 프로젝트 설정은 Codex 도 무시하므로 훅도 일하지 않는다
+    (사용자 설정에서 플러그인을 켜 둔 사람이 남의 저장소를 열어도 그 저장소 내용이 대화에 들어가지 않게)."""
+    want = set()
+    for p in (main, top):
+        if p is not None:
+            want.update({str(p), str(p.resolve())})
+    text = read_text(codex_home / "config.toml")
+    try:
+        import tomllib                  # type: ignore[import-not-found]
+        projects = tomllib.loads(text).get("projects") or {}
+        return any(k in want and isinstance(v, dict) and v.get("trust_level") == "trusted" for k, v in projects.items())
+    except ImportError:
+        pass
+    except Exception:
+        return False
+    cur: Optional[str] = None
+    for line in text.splitlines():
+        s = line.split("#", 1)[0].strip()
+        if s.startswith("["):
+            m = re.match(r'\[projects\.(["\'])(.+)\1\]$', s)
+            cur = m.group(2) if m else None
+        elif cur in want and re.match(r'trust_level\s*=\s*["\']trusted["\']', s):
+            return True
+    return False
+
+
 def opted_in(main: Path, start: Path, tool: Optional[str] = None) -> bool:
     """플러그인 모양에서 이 저장소가 이 플러그인을 켰나. 사용자 범위로 설치해 어디서나 켜져 있어도,
     저장소의 프로젝트 설정(커밋한 것이나 개인 local 설정)이 켠 곳에서만 일한다. 세션 checkout 다음 메인 체크아웃을 본다."""
@@ -396,6 +424,10 @@ def default_paths(starts: Optional[List[str]] = None, tool: Optional[str] = None
         root = plugin_root_of(script)
     else:
         root = Path(forced).resolve() if forced else None
+    forced_home = os.environ.get("ISSUE_NOTES_AGENT_HOME")       # 검사용: 사용자 폴더를 통째로 바꾼다
+    agent_home = Path(forced_home or Path.home())
+    claude_home = agent_home / ".claude" if forced_home else Path(os.environ.get("CLAUDE_CONFIG_DIR") or agent_home / ".claude")
+    codex_home = agent_home / ".codex" if forced_home else Path(os.environ.get("CODEX_HOME") or agent_home / ".codex")
     env = os.environ.get("ISSUE_NOTES_MAIN")
     main: Optional[Path] = None
     if env:
@@ -405,15 +437,12 @@ def default_paths(starts: Optional[List[str]] = None, tool: Optional[str] = None
     else:
         for s in (starts if starts is not None else [safe_cwd()]):
             m = git_main(Path(s)) if s else None
-            if m is not None and opted_in(m, Path(s), tool):
+            if m is not None and opted_in(m, Path(s), tool) and \
+                    (tool != "codex" or codex_trusts(codex_home, m, checkout_top(Path(s)))):
                 main = m
                 break
         if main is None:
             return None
-    forced_home = os.environ.get("ISSUE_NOTES_AGENT_HOME")       # 검사용: 사용자 폴더를 통째로 바꾼다
-    agent_home = Path(forced_home or Path.home())
-    claude_home = agent_home / ".claude" if forced_home else Path(os.environ.get("CLAUDE_CONFIG_DIR") or agent_home / ".claude")
-    codex_home = agent_home / ".codex" if forced_home else Path(os.environ.get("CODEX_HOME") or agent_home / ".codex")
     models = Path(os.environ.get("ISSUE_NOTES_CODEX_MODELS") or codex_home / "models_cache.json")
     return Paths(main, agent_home, models, root, claude_home, codex_home)
 
@@ -1324,6 +1353,21 @@ def codex_hooks_not_current(P: Paths) -> Tuple[List[str], List[str]]:
     return stale, never
 
 
+def codex_disabled_events(P: Paths) -> List[str]:
+    """Codex `/hooks` 에서 꺼 둔(enabled = false) 이 플러그인 훅의 이벤트."""
+    head = re.compile(r'\[hooks\.state\."' + re.escape(PLUGIN_NAME) + r'@[^:"]+:[^"]*hooks\.codex\.json:([a-z_]+):\d+:\d+"\]$')
+    off: List[str] = []
+    cur: Optional[str] = None
+    for line in read_text(P.codex_home / "config.toml").splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            m = head.match(s)
+            cur = m.group(1) if m else None
+        elif cur and re.match(r"enabled\s*=\s*false\b", s) and CODEX_EVENT_KEYS.get(cur) not in off:
+            off.append(CODEX_EVENT_KEYS.get(cur, cur))
+    return off
+
+
 def drop_our_hooks(existing: Dict, events: Optional[set] = None) -> Dict:
     """우리 훅만 뺀다(다른 훅·설정은 둔다). events 가 있으면 그 이벤트에서만 뺀다."""
     if events is None:
@@ -1353,15 +1397,27 @@ def clean_personal_hooks(P: Paths, tools: Tuple[str, ...], codex_events: Optiona
                 done.append(f"링크인 개인 설정이라 훅을 직접 지워야 한다: {f}")
                 continue
             try:
-                existing = json.loads(read_strict(f) or "{}")
-            except (ReadError, ValueError):
+                before = f.stat()
+                raw = read_strict(f) or ""
+                existing = json.loads(raw or "{}")
+            except (OSError, ReadError, ValueError):
+                continue
+            if not isinstance(existing, dict):
                 continue
             new_text = json.dumps(drop_our_hooks(existing, events), ensure_ascii=False, indent=2) + "\n"
-            if isinstance(existing, dict) and read_text(f) != new_text:
-                keep = P.backups / "hook-configs" / f"{stamp()}-{re.sub(r'[^A-Za-z0-9_.-]', '_', str(f))}"
-                keep.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(f, keep)       # 지우기 전에 원본 설정을 남긴다
-            if isinstance(existing, dict) and write_if_changed(f, new_text):
+            if raw == new_text:
+                continue
+            keep = P.backups / "hook-configs" / f"{stamp()}-{re.sub(r'[^A-Za-z0-9_.-]', '_', str(f))}"
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            keep.write_text(raw, encoding="utf-8")      # 지우기 전에 원본 설정을 남긴다
+            try:
+                now = f.stat()
+            except OSError:
+                continue
+            if (now.st_mtime_ns, now.st_size) != (before.st_mtime_ns, before.st_size):
+                done.append(f"개인 설정이 그새 바뀌어 이번에는 훅을 안 지웠다(다음 세션에 다시): {f}")
+                continue                # 다른 세션이 방금 고쳤다(권한 규칙 등) → 덮지 않는다
+            if write_if_changed(f, new_text):
                 what = "" if events is None else "(" + ", ".join(sorted(events)) + ")"
                 done.append(f"개인 설정의 이 플러그인 훅 지움{what}(플러그인 훅이 대신) {f}")
     return done
@@ -2597,6 +2653,8 @@ def read_local_locked(P: Paths) -> str:
     """잠금 안에서 개인 지침을 읽는다. 못 읽으면 멈춘다(빈 내용으로 덮어쓰지 않게)."""
     if P.local_md.is_symlink():
         raise SystemExit(f"개인 지침이 다른 곳을 가리키는 링크라 고치지 않는다: {P.local_md} → 링크가 가리키는 파일을 직접 고친다.")
+    if local_md_tracked(P):
+        raise SystemExit(f"개인 지침이 git 이 관리하는 파일이라 고치지 않는다(팀 파일): {P.local_md}")
     try:
         text = read_strict(P.local_md)
     except ReadError as e:
@@ -2767,12 +2825,14 @@ def retire_personal(P: Paths, force: bool = False, legacy_skills: Tuple[str, ...
         missing = [t for t in ("claude", "codex") if not plugin_installed(P, t)
                    or (t == "codex" and installed_codex_root(P) is None)]   # 설정 줄만 남고 설치본이 없으면 설치 안 된 것
         stale, never = codex_hooks_not_current(P) if "codex" not in missing else ([], [])
-        if missing or stale or never:
+        off = codex_disabled_events(P) if "codex" not in missing else []
+        if missing or stale or never or off:
             raise SystemExit("아직 옮기지 않는다. 개인용 훅을 지우면 그 도구에서 훅이 하나도 안 남을 수 있다.\n"
                              + (f"- 플러그인을 설치하지 않은 도구: {', '.join(missing)}\n" if missing else "")
                              + (f"- Codex 에서 지금 판으로 아직 안 돈 플러그인 훅: {', '.join(stale + never)}"
                                 " → Codex `/hooks` 에서 신뢰하고, Codex 세션을 한 번 끝까지(시작·도구·턴 끝·종료) 쓴다.\n"
                                 if stale or never else "")
+                             + (f"- Codex `/hooks` 에서 꺼 둔 플러그인 훅: {', '.join(off)} → 켠다.\n" if off else "")
                              + "다 한 뒤 다시 돌린다. 한 도구만 쓰면 --force.")
     # --legacy-skill OLD=NEW: 옛 폴더 OLD 를 옮기고, 개인 지침의 OLD 이름을 NEW 로 바꾼다. =NEW 가 없으면 옮기기만.
     renames = [tuple(s.split("=", 1)) for s in legacy_skills if "=" in s]
@@ -3149,6 +3209,9 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
               and outside is None and git_main(pwt) == pm.resolve() and git_main(tmp) is None,
               "플러그인: 메인 밖 worktree 에서도 메인 체크아웃을 찾고, 켜지 않은 저장소·폴더는 None")
         PL = Paths(pm.resolve(), home2, models, plug)
+        trust_pm = f'[projects."{pm.resolve()}"]\ntrust_level = "trusted"\n'     # Codex 가 이 저장소를 신뢰
+        (home2 / ".codex").mkdir(parents=True, exist_ok=True)
+        (home2 / ".codex" / "config.toml").write_text(trust_pm)
         penv = {k: v for k, v in os.environ.items()
                 if not k.startswith("ISSUE_NOTES_") and k not in ("CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME")}
         penv.update(ISSUE_NOTES_AGENT_HOME=str(home2), ISSUE_NOTES_CODEX_MODELS=str(models),
@@ -3203,9 +3266,11 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         trust = "".join(f'[hooks.state."{PLUGIN_NAME}@agent-plugins:hooks/hooks.codex.json:{k}:0:0"]\n'
                         f'trusted_hash = "sha256:x"\n' + ("enabled = false\n" if k == "stop" else "")
                         for k in CODEX_EVENT_KEYS)
-        (home2 / ".codex" / "config.toml").write_text(trust)
+        (home2 / ".codex" / "config.toml").write_text(trust + trust_pm)
         check(codex_trusted_events(PL) == set(CODEX_EVENT_KEYS.values()) - {"Stop"},
               "Codex 신뢰 기록 읽기: 꺼 둔 훅(enabled = false)은 신뢰로 안 침")
+        trust = trust.replace("enabled = false\n", "")        # 이후로는 다섯 훅 모두 켠 상태
+        (home2 / ".codex" / "config.toml").write_text(trust + trust_pm)
         phook("codex", {"hook_event_name": "UserPromptSubmit", "session_id": "px1", "cwd": str(pwt), "turn_id": "u1"})
         phook("codex", {"hook_event_name": "PostToolUse", "session_id": "px1", "cwd": str(pwt), "turn_id": "u1",
                         "tool_name": "Bash", "tool_input": {"command": "ls"}})
@@ -3304,7 +3369,7 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         (home2 / ".claude" / "plugins").mkdir(parents=True, exist_ok=True)
         (home2 / ".claude" / "plugins" / "installed_plugins.json").write_text(
             json.dumps({"plugins": {f"{PLUGIN_NAME}@agent-plugins": []}}))
-        (home2 / ".codex" / "config.toml").write_text(f'[plugins."{PLUGIN_NAME}@agent-plugins"]\nenabled = true\n' + trust)
+        (home2 / ".codex" / "config.toml").write_text(f'[plugins."{PLUGIN_NAME}@agent-plugins"]\nenabled = true\n' + trust + trust_pm)
         mixed = [p for p in lint(PL, pwt) if "예전 개인용 설치" in p.msg]
         check(mixed and mixed[0].level == "warn" and "retire-personal" in mixed[0].msg,
               "플러그인 lint: 두 도구 다 플러그인이면 남은 개인용 설치를 경고(retire-personal)")
@@ -3463,6 +3528,53 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         check(deferred_checkpoint("Bash", {"command": "cat out.txt"},
                                   f"{CHECKPOINT_DEFERRED} candidate — 옛 출력 (훅이 대신 남긴다)") is None,
               "훅이 대신 남기는 기록은 실제 checkpoint 호출일 때만(저장한 출력을 다시 보여 줘도 아님)")
+        untr = tmp / "untrusted repo"                    # Codex 가 신뢰하지 않은 저장소: 설정이 켜도 Codex 훅은 일하지 않음
+        (untr / ".codex").mkdir(parents=True)
+        run("git", "init", "-q", "-b", "main", cwd=untr)
+        (untr / ".codex" / "config.toml").write_text(f'[plugins."{PLUGIN_NAME}@m"]\nenabled = true\n')
+        (untr / "docs" / "issues" / "2026-01-01-x").mkdir(parents=True)
+        (untr / "docs" / "issues" / "2026-01-01-x" / "notes.md").write_text("# 남의 노트 제목\n\n> Status: 열림\n")
+        ru = subprocess.run([sys.executable, str(pscript2), "hook", "codex"], cwd=str(untr), capture_output=True, text=True,
+                            input=json.dumps({"hook_event_name": "SessionStart", "session_id": "pt", "cwd": str(untr)}),
+                            env=penv, timeout=120)
+        check(ru.returncode == 0 and ru.stdout == "" and not (untr / "AGENTS.local.md").exists() and not (untr / ".local").exists()
+              and codex_trusts(home2 / ".codex", pm.resolve(), pwt) and not codex_trusts(home2 / ".codex", untr, untr),
+              "Codex 훅: 신뢰하지 않은 저장소는 설정이 켜도 아무것도 안 함(그 저장소 내용을 대화에 넣지 않음), worktree 는 메인 신뢰를 따름")
+        prose = "# 개인\n\n예시: `<!-- issue-notes:index:start -->` 와\n    <!-- issue-notes:index:start 예시 -->\n    x\n    <!-- issue-notes:index:end -->\n"
+        check(apply_index(prose, "BLOCK") == prose.rstrip("\n") + "\n\n## Active Issues\n\nBLOCK\n",
+              "인덱스: 글 속 예시·들여 쓴 표시는 건드리지 않고 줄 맨 앞의 표시만 관리")
+        cfg_off = read_text(home2 / ".codex" / "config.toml").replace(
+            ':stop:0:0"]\ntrusted_hash = "sha256:x"\n', ':stop:0:0"]\ntrusted_hash = "sha256:x"\nenabled = false\n')
+        saved_cfg = read_text(home2 / ".codex" / "config.toml")
+        (home2 / ".codex" / "config.toml").write_text(cfg_off)
+        try:
+            retire_personal(PL)
+            refused_off = False
+        except SystemExit as e:
+            refused_off = "꺼 둔" in str(e) and "Stop" in str(e)
+        (home2 / ".codex" / "config.toml").write_text(saved_cfg)
+        check(codex_disabled_events(Paths(pm.resolve(), home2, models, plug)) == [] and refused_off,
+              "retire-personal: Codex /hooks 에서 꺼 둔 플러그인 훅이 있으면 거절")
+        trk = tmp / "tracked local repo"
+        (trk / ".claude").mkdir(parents=True)
+        run("git", "init", "-q", "-b", "main", cwd=trk)
+        (trk / ".claude" / "settings.json").write_text(json.dumps({"enabledPlugins": {f"{PLUGIN_NAME}@m": True}}))
+        (trk / "AGENTS.local.md").write_text("# 팀이 커밋한 파일\n")
+        run("git", "add", "-f", "AGENTS.local.md", cwd=trk)
+        run("git", "commit", "-qm", "x", cwd=trk)
+        PK = Paths(trk.resolve(), home2, models, plug)
+        try:
+            os.environ["ISSUE_NOTES_MAIN"] = str(trk.resolve())
+            os.environ["ISSUE_NOTES_PLUGIN_ROOT"] = str(plug)
+            cmd_add_rule(argparse.Namespace(section="절", text="줄"))
+            refused_trk = False
+        except SystemExit:
+            refused_trk = True
+        finally:
+            os.environ["ISSUE_NOTES_MAIN"] = str(main)
+            os.environ["ISSUE_NOTES_PLUGIN_ROOT"] = ""
+        check(refused_trk and read_text(PK.local_md) == "# 팀이 커밋한 파일\n" and not write_index(PK, {}),
+              "add-rule·인덱스: git 이 관리하는 AGENTS.local.md 는 고치지 않음")
         root = plugin_root_of(Path(__file__).resolve())
         if root is not None:
             hc = json.loads(read_text(root / "hooks" / "hooks.json") or "{}")

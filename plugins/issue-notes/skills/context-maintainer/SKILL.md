@@ -152,7 +152,7 @@ description: issue-notes 플러그인을 켠 저장소에서 에이전트 맥락
 - 훅 목록을 바꾸면 `hooks/hooks.json`(Claude)과 `hooks/hooks.codex.json`(Codex)도 같이 고친다. `selftest`가 두 파일이 스크립트의 훅 목록과 같은지 본다.
 - 스킬·지시 파일(`subagents/keeper.md`, `templates/` 포함)에 절대 경로를 쓰지 않는다. 도구는 위의 `T=` 줄, 파일은 메인 체크아웃 기준 상대 경로로 쓴다. 개인 지침 템플릿은 `{{MAIN}}`·`{{TOOL}}` 자리를, 기록 담당 지시는 `{{SKILLS}}` 자리를 쓴다. 어기면 `$T lint`가 경고한다.
 - Claude 와 Codex 는 같은 스크립트를 부른다. 한쪽만 바꾸지 않는다.
-- 플러그인을 바꾸면 `.codex-plugin/plugin.json`의 `version`을 올린다(무엇이 바뀌었는지 알기 쉽게). 사용자 갱신: Claude `claude plugin update issue-notes@agent-plugins`, Codex `codex plugin add issue-notes@agent-plugins`.
+- 플러그인을 바꾸면 `.codex-plugin/plugin.json`의 `version`을 올린다(무엇이 바뀌었는지 알기 쉽게). 사용자 갱신: Claude `claude plugin marketplace update agent-plugins` + `claude plugin update issue-notes@agent-plugins`, Codex `codex plugin marketplace upgrade agent-plugins`(`plugin add` 를 다시 돌리면 사용자 설정의 끔이 풀린다).
 - 플러그인이 바뀌면 Codex 사용자는 `/hooks`에서 다시 신뢰해야 한다. 사용자에게 알린다. 개인용 모양에서는 훅 정의(`.codex/hooks.json`)를 바꿀 때만 다시 신뢰하면 됐다.
 - 기록 담당 지시는 `subagents/keeper.md`만 고친다. 생성 파일 둘은 `$T sync-agents`(세션마다 자동)가 맞춘다.
 - 모델 버전은 고정하지 않는다: Claude 는 `sonnet` 별칭, Codex 는 최신 Terra 자동 선택. effort 는 둘 다 high.

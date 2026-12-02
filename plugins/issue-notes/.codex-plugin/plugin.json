@@ -1,6 +1,6 @@
 {
   "name": "issue-notes",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "이슈 노트(docs/issues)와 개인 맥락 관리: 개인 인덱스, 턴 끝 맥락 점검 훅, 기록 담당 에이전트. 저장소 설정으로 켠 곳에서만 일한다.",
   "author": {
     "name": "medmemara",

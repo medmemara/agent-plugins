@@ -54,7 +54,7 @@ claude plugin marketplace add medmemara/agent-plugins
 claude plugin install issue-notes@agent-plugins --scope user
 ```
 
-- 사용자 범위(`--scope user`)로 설치한다. 프로젝트·로컬 범위(project/local scope)는 한 폴더에 묶인다. worktree 는 다른 폴더라서 그 범위로는 worktree 에서 켜지지 않는다.
+- 사용자 범위(`--scope user`)로 설치한다. 로컬 범위(local scope)는 그 폴더의 `.claude/settings.local.json`에만 켜서 다른 worktree 에서는 꺼진다. 프로젝트 범위(project scope)는 커밋하는 팀 설정을 바꾼다. 켜기는 아래처럼 저장소 설정으로 한다.
 - 권장: 사용자 범위에서는 끈다. 그러면 다른 저장소에서는 플러그인이 아예 실리지 않는다. 켜 두어도 다른 저장소에서는 아무것도 하지 않지만, 훅이 도구를 쓸 때마다 잠깐(수십 ms) 돈다. 프로젝트 설정이 사용자 설정보다 앞서므로, 위에서 켠 저장소에서는 켜진다.
 
 ```sh
@@ -103,12 +103,11 @@ Codex:
 
 ```sh
 codex plugin marketplace upgrade agent-plugins
-codex plugin add issue-notes@agent-plugins
 ```
 
-- 목록 갱신만으로는 설치된 판이 바뀌지 않을 수 있어 `plugin add`로 다시 받는다.
+- GitHub 목록의 `marketplace upgrade`가 설치된 플러그인도 새 판으로 바꾼다.
+- `codex plugin add`는 다시 돌리지 않는다. 다시 돌리면 `~/.codex/config.toml`의 `enabled = false`가 `true`로 돌아간다(그러면 다시 `false`로 바꾼다).
 - 갱신으로 훅 정의나 플러그인 내용(스크립트 포함)이 바뀌면 `/hooks`에서 훅을 다시 신뢰한다. 그 전에는 Codex 가 그 훅을 조용히 건너뛴다. `lint`가 '바뀐 뒤 아직 안 돈 훅'을 알려 준다.
-- `lint`는 플러그인이 바뀐 뒤 아직 안 돈 Codex 훅을 경고한다.
 
 ## 지원하지 않는 저장소 모양
 
@@ -125,11 +124,10 @@ claude plugin uninstall issue-notes@agent-plugins
 codex plugin remove issue-notes@agent-plugins
 ```
 
-기록 담당 파일은 사용자 폴더에 남는다. 다른 프로젝트에도 보이니 같이 지운다.
+기록 담당 파일은 사용자 폴더에 남는다. 다른 프로젝트에도 보이니 같이 지운다. 이 플러그인이 만든 파일("자동 생성 파일" 표시가 있는 것)만 지운다. 같은 이름으로 직접 쓴 파일은 남는다.
 
 ```sh
-rm -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents/issue-notes-keeper.md" \
-      "${CODEX_HOME:-$HOME/.codex}/agents/issue_notes_keeper.toml"
+for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents/issue-notes-keeper.md" "${CODEX_HOME:-$HOME/.codex}/agents/issue_notes_keeper.toml"; do grep -q '자동 생성 파일' "$f" 2>/dev/null && rm -f "$f"; done
 ```
 
 저장소 안의 `.local/agent-context/`(실행 기록)는 지워도 된다.
@@ -216,5 +214,5 @@ T="$(git rev-parse --path-format=absolute --git-common-dir)/../.local/agent-cont
    - `selftest`는 `hooks/hooks.json`·`hooks/hooks.codex.json`이 스크립트의 훅 목록과 같은지도 본다. 훅 목록을 바꾸면 두 파일도 같이 고친다.
    - 훅은 작은 입구 `scripts/hook.py`를 부른다. 이 저장소가 켰을 수 있을 때만 `issue_notes.py`를 모듈로 불러 처리한다(켜지 않은 저장소에서는 큰 스크립트를 읽지 않고 끝낸다).
 
-3. `.codex-plugin/plugin.json`의 `version`을 올린다. 무엇이 바뀌었는지 알기 쉽게 하려는 것이다. 사용자는 갱신 때 `codex plugin add issue-notes@agent-plugins`로 다시 받는다.
+3. `.codex-plugin/plugin.json`의 `version`을 올린다. 무엇이 바뀌었는지 알기 쉽게 하려는 것이다. 사용자는 갱신 때 `codex plugin marketplace upgrade agent-plugins`를 돌린다.
 4. Codex 사용자는 갱신 뒤 `/hooks`에서 다시 신뢰해야 한다. 바뀐 내용과 같이 알린다.

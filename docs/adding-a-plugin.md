@@ -147,7 +147,7 @@ codex plugin add <이름>@agent-plugins
 ```
 
 - GitHub 에서 받은 `agent-plugins` 목록이 이미 있으면 이름이 겹친다. 시험 전에 그 목록을 빼고, 끝나면 다시 더한다.
-- Claude: `claude plugin update <플러그인>@agent-plugins`(목록 갱신만으로는 설치본이 안 바뀐다) 뒤 새 세션을 열거나 `/reload-plugins`를 한다. Codex: `codex plugin add <플러그인>@agent-plugins`로 다시 받는다.
+- 고친 뒤 다시 시험: Claude 는 `claude plugin update <플러그인>@agent-plugins`(목록 갱신만으로는 설치본이 안 바뀐다) 뒤 새 세션이나 `/reload-plugins`. Codex 는 로컬 폴더 목록이면 `marketplace upgrade`가 안 되므로 `codex plugin add <플러그인>@agent-plugins`로 다시 받는다(사용자 설정 `enabled`가 `true`로 돌아간다). GitHub 목록이면 `codex plugin marketplace upgrade agent-plugins`.
 - Codex: 로그인 없이 어떤 스킬이 실렸는지 보려면 아래를 돌리고 출력에서 스킬 이름을 찾는다.
 
 ```sh

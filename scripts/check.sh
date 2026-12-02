@@ -73,8 +73,10 @@ for f in plugins/*/skills/*/scripts/*.py; do
 done
 
 if command -v claude >/dev/null 2>&1; then
-  for d in plugins/*/; do claude plugin validate "$d" | tail -1; done
-  claude plugin validate . | tail -1
+  for d in plugins/*/ .; do
+    out=$(claude plugin validate "$d" 2>&1) || { echo "$out"; echo "실패: claude plugin validate $d"; exit 1; }
+    echo "$out" | tail -1
+  done
 else
   echo "참고: claude CLI 가 없어 claude plugin validate 는 건너뜀"
 fi

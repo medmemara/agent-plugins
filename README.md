@@ -44,10 +44,10 @@ codex plugin add <플러그인>@agent-plugins
 claude plugin marketplace update agent-plugins
 claude plugin update <플러그인>@agent-plugins
 codex plugin marketplace upgrade agent-plugins
-codex plugin add <플러그인>@agent-plugins
 ```
 
-목록만 갱신하면 설치된 판은 그대로다. 그래서 플러그인도 다시 받는다(Claude `plugin update`, Codex `plugin add`).
+- Claude 는 목록만 갱신하면 설치된 판이 그대로다. 그래서 `plugin update`로 플러그인도 다시 받는다.
+- Codex 는 GitHub 목록의 `marketplace upgrade`가 설치된 플러그인도 새 판으로 바꾼다. `codex plugin add`를 다시 돌리지 않는다. 다시 돌리면 사용자 설정의 `enabled = false`가 `true`로 돌아간다.
 Claude 는 갱신 뒤 `/reload-plugins`를 하거나 새 세션을 연다.
 Codex 는 플러그인 훅이 바뀌면 `/hooks`에서 다시 신뢰(trust)한다.
 플러그인마다 더 할 일이 있으면 그 플러그인 README 에 적는다.
@@ -57,7 +57,7 @@ Codex 는 플러그인 훅이 바뀌면 `/hooks`에서 다시 신뢰(trust)한�
 훅(hook)이 있는 플러그인은 아무 저장소에서나 돌면 곤란하다.
 그래서 이 저장소의 플러그인은 "사용자 범위로 설치하고, 저장소마다 켠다"는 모양을 권한다.
 
-1. 사용자 범위(user scope)로 설치한다. 프로젝트·로컬 범위는 한 폴더에 묶여서 git worktree 에서 켜지지 않는다.
+1. 사용자 범위(user scope)로 설치한다. 로컬 범위(`settings.local.json`)는 그 폴더에만 켜져서 다른 git worktree 에서는 꺼진다. 프로젝트 범위는 커밋하는 팀 설정(`.claude/settings.json`)을 바꾼다. 켜기는 아래 3번처럼 저장소 설정으로 한다.
 2. 권장: 사용자 범위에서는 꺼 둔다. 다른 저장소에서는 아예 실리지 않는다(훅이 도구를 쓸 때마다 잠깐 돌지도 않는다).
    - Claude: `claude plugin disable <플러그인>@agent-plugins --scope user`
    - Codex: `~/.codex/config.toml`에 `[plugins."<플러그인>@agent-plugins"]`와 `enabled = false`
