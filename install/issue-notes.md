@@ -17,7 +17,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 1                  # git 저장소
 MAIN="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
 test -d "$MAIN/.git" && echo "메인 체크아웃: $MAIN"              # 지원하는 모양인가
 python3 --version                                                # Python 3
-claude --version; codex --version                                # 있는 도구
+claude --version; codex --version < /dev/null                    # 있는 도구
 ```
 
 - 하나라도 안 되면 멈추고 사용자에게 알린다.
@@ -75,7 +75,7 @@ PY
 if grep -q 'issue-notes@' .codex/config.toml 2>/dev/null; then
   echo "이미 issue-notes 설정이 있다. 덧붙이지 않고 그 줄을 사용자에게 보여 주고 묻는다."
 else
-  mkdir -p .codex && printf '\n[plugins."issue-notes@agent-plugins"]\nenabled = true\n' >> .codex/config.toml && echo "ok .codex/config.toml"
+  mkdir -p .codex && { [ -s .codex/config.toml ] && echo; printf '[plugins."issue-notes@agent-plugins"]\nenabled = true\n'; } >> .codex/config.toml && echo "ok .codex/config.toml"
 fi
 ```
 
@@ -125,6 +125,8 @@ claude plugin marketplace add medmemara/agent-plugins
 claude plugin install issue-notes@agent-plugins --scope user    # 이미 설치돼 있으면 건너뛴다
 ```
 
+- `marketplace add`가 SSH 로 받다가 실패하면(SSH 키가 없는 컴퓨터) HTTPS 주소로 다시 더한다. 이름은 같은 `agent-plugins`다: `claude plugin marketplace add https://github.com/medmemara/agent-plugins.git`
+
 3단계에서 정한 대로 사용자 범위를 맞춘다. 바꿀 것이 없으면 돌리지 않는다.
 
 ```sh
@@ -135,7 +137,7 @@ claude plugin enable issue-notes@agent-plugins --scope user     # 켜기로 정�
 확인:
 
 - 세션 폴더에서 `claude plugin list --json` → `issue-notes@agent-plugins`의 `"enabled": true`
-- `cd ~ && claude plugin list --json` → 3단계에서 정한 사용자 범위와 같다
+- `cd ~ && claude plugin list --json` → 3단계에서 정한 사용자 범위와 같다(B 면 `true`가 맞다)
 
 ## 5. Codex
 
@@ -152,7 +154,18 @@ codex plugin add issue-notes@agent-plugins < /dev/null          # 이미 설치�
 확인(신뢰된 뒤에만 된다. 아직이면 건너뛰고 보고에 적는다):
 
 - 세션 폴더에서 `codex debug prompt-input hi < /dev/null | grep -c 'issue-notes:context-maintainer'`가 1 이상
-- 사용자 범위를 껐으면 `cd ~`에서 같은 명령이 0
+- 사용자 범위를 껐으면 `cd ~`에서 같은 명령이 0. 켜 두었으면(B) 1 이 맞다
+
+### 이 저장소에서만 일하는지 확인
+
+사용자 범위를 켜 두면(B) 위 확인은 "플러그인이 실렸다"까지만 보여 준다. 훅과 도구가 이 저장소에서만 일하는지는 플러그인 스크립트로 본다. 이 명령은 첫 세션이 만들 실행 폴더(`.local/agent-context/`)를 미리 만든다.
+
+```sh
+P="$(ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/agent-plugins/issue-notes/*/skills/context-maintainer/scripts/issue_notes.py \
+      "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/agent-plugins/issue-notes/*/skills/context-maintainer/scripts/issue_notes.py 2>/dev/null | head -1)"
+cd "$(git rev-parse --show-toplevel)" && python3 "${P:?}" lint     # 점검 결과가 나온다(첫 세션 전에는 '인덱스 블록이 없다' 경고가 정상)
+cd ~ && python3 "${P:?}" lint                                       # "켠 저장소 안에서 실행해야 한다"가 나와야 한다
+```
 
 ## 6. 사용자가 할 일 (에이전트가 대신 하지 않는다)
 
