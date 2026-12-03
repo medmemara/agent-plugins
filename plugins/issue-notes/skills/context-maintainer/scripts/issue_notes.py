@@ -1218,6 +1218,19 @@ def plugin_hook_command(tool: str) -> str:
 def plugin_hook_file(tool: str) -> Dict:
     """플러그인에 커밋하는 훅 파일 내용. selftest 가 저장소의 파일과 같은지 본다(손으로 고치면 어긋난다)."""
     spec = (claude_hook_spec if tool == "claude" else codex_hook_spec)(plugin_hook_command(tool))
+    labels = {
+        "SessionStart": "맥락 불러오기",
+        "UserPromptSubmit": "요청 기록",
+        "PostToolUse": "도구 사용 기록",
+        "PostToolUseFailure": "도구 오류 기록",
+        "Stop": "턴 끝 점검",
+        "SessionEnd": "세션 종료 기록",
+    }
+    for event, groups in spec.items():
+        status_message = f"Issue Notes · {labels[event]}"
+        for group in groups:
+            for hook in group["hooks"]:
+                hook["statusMessage"] = status_message
     return {"description": f"{PLUGIN_NAME} context hooks ({tool}).", "hooks": spec}
 
 

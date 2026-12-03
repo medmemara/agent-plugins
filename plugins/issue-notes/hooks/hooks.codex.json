@@ -8,7 +8,7 @@
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook codex || true",
             "timeout": 20,
-            "statusMessage": "개인 맥락 불러오는 중",
+            "statusMessage": "Issue Notes · 맥락 불러오기",
             "additionalContextLimit": 20000
           }
         ]
@@ -20,7 +20,8 @@
           {
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook codex || true",
-            "timeout": 5
+            "timeout": 5,
+            "statusMessage": "Issue Notes · 요청 기록"
           }
         ]
       }
@@ -31,7 +32,8 @@
           {
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook codex || true",
-            "timeout": 10
+            "timeout": 10,
+            "statusMessage": "Issue Notes · 도구 사용 기록"
           }
         ]
       }
@@ -42,7 +44,8 @@
           {
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook codex || true",
-            "timeout": 10
+            "timeout": 10,
+            "statusMessage": "Issue Notes · 턴 끝 점검"
           }
         ]
       }
@@ -53,7 +56,8 @@
           {
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook codex || true",
-            "timeout": 3
+            "timeout": 3,
+            "statusMessage": "Issue Notes · 세션 종료 기록"
           }
         ]
       }
