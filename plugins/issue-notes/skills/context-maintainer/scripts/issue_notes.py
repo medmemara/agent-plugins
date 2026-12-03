@@ -1950,40 +1950,6 @@ def review_note(days: int) -> str:
             "끝에 기록 담당에게 context-maintainer의 '정리 패스'를 맡기세요. 읽기 전용 요청이면 건너뛰세요.")
 
 
-def checkpoint_reason(P: Paths, tool: str, turn: Dict) -> str:
-    fails = turn.get("fails", 0)
-    extra = f", 실패 {fails}회" if fails else ""
-    if turn.get("carried"):
-        extra += ", 앞에서 이어진 작업 포함"
-    if turn.get("bg_edits"):
-        extra += f", 메인 턴이 끝난 뒤 하위 에이전트가 고친 파일 {turn['bg_edits']}개 포함"
-    t = shlex.quote(P.tool())
-    if turn.get("keeper_fresh"):
-        delegate = ("직접 남기세요. 기록 담당 정의를 이번 세션 시작 때 처음 만들어서 이 세션에서는 아직 부를 수 없습니다"
-                    f"(다음 세션부터 됩니다). 노트는 `{t} new-issue` 와 노트 편집, 개인 규칙은 `{t} add-rule` 로 씁니다.")
-    elif tool == "codex":
-        delegate = (f"사용자 지정 에이전트 `{CODEX_KEEPER}`(Terra 최신, effort high)를 spawn해서 맡기세요. "
-                    "결과를 기다리지 않아도 됩니다.")
-    else:
-        delegate = (f"Agent 도구로 subagent_type `{CLAUDE_KEEPER}`에게 맡기세요. model 인자는 넘기지 마세요"
-                    "(정의 파일의 Sonnet·effort high 를 씁니다). 백그라운드로 두고 기다리지 않아도 됩니다.")
-    lines = [
-        f"[이슈 노트 점검] 이번 턴에 작업했습니다(도구 {turn.get('tools', 0)}회, 파일 수정 "
-        f"{turn.get('edits', 0)}회{extra}). 끝내기 전에 짧게 점검하세요.",
-        "1. 남길 것이 있는지 판단하세요: 이슈·장기 작업 진행, 사용자 정정, 다시 쓸 실패 원인, 새 경로·명령·출처.",
-        (f"2. 있으면 {delegate} 남길 것: " if turn.get("keeper_fresh") else f"2. 있으면 직접 쓰지 말고 {delegate} 브리프: ")
-        + "대상 노트(이 checkout 의 `docs/issues/...`, 없으면 새 이슈 "
-        "제목과 시작일), 확인된 사실+근거, 배제한 가설+근거, 남은 가설, 다음 스텝·명령, 교훈 후보, 읽기 전용 여부. "
-        "맡겼으면 그것으로 끝입니다.",
-        f"3. 남길 것이 없으면 `{t} checkpoint none` 을 실행하세요. 읽기 전용·리뷰 전용 요청이면 파일을 고치지 말고 "
-        f"`{t} checkpoint candidate \"<한 줄 요약>\"` 을 실행하세요(다음 세션 시작 때 다시 보여 줍니다).",
-        "답 본문에는 표시나 HTML 주석을 쓰지 마세요(앱에 그대로 보입니다). 이 점검을 사용자에게 길게 설명하지 마세요.",
-    ]
-    if fails:
-        lines.insert(3, f"참고: 이번 턴에 실패한 도구 호출이 {fails}번 있었습니다. 원인이 다시 쓸 만하면 교훈 후보입니다.")
-    return "\n".join(lines)
-
-
 # ---------------------------------------------------------------- 훅 처리
 def ignored_tool(name: str) -> bool:
     return name in IGNORED_TOOLS or name.startswith(IGNORED_PREFIXES)
@@ -2426,8 +2392,9 @@ def on_stop(P: Paths, tool: str, data: Dict) -> Optional[Dict]:
     if P.plugin:                            # 알려 줄 도구 링크가 있게(세션 시작 훅이 실패했어도)
         with contextlib.suppress(Exception):
             ensure_tool_link(P, only_missing=True)
-    turn["keeper_fresh"] = bool(st.get("keeper_fresh"))
-    reason = checkpoint_reason(P, tool, turn)
+    reason = f"[이슈 노트 점검] `{P.skill_dir / 'SKILL.md'}`의 ‘턴 끝 맥락 점검’ 절차를 따르세요."
+    if st.get("keeper_fresh"):
+        reason += " 기록 담당은 다음 세션부터 쓸 수 있습니다."
     if tool == "claude":
         return {"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": reason}}
     return {"decision": "block", "reason": reason}
@@ -3334,8 +3301,10 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
             phook("claude", {"hook_event_name": "PostToolUse", "session_id": "pc1", "cwd": str(pwt),
                              "tool_name": "Bash", "tool_input": {"command": f"ls {i}"}}, CLAUDE_PROJECT_DIR=str(pwt))
         r = phook("claude", {"hook_event_name": "Stop", "session_id": "pc1", "cwd": str(pwt)}, CLAUDE_PROJECT_DIR=str(pwt))
-        check("직접 남기세요" in ctx_of(r) and "쓰지 말고 직접" not in ctx_of(r),
-              "첫 세션: 기록 담당을 이번 세션에 처음 만들었으면 턴 끝 점검이 '직접 남기라'고 안내(아직 못 부름)")
+        first_reason = ctx_of(r)
+        check(str(PL.skill_dir / "SKILL.md") in first_reason and len(first_reason.splitlines()) == 1
+              and first_reason.endswith("기록 담당은 다음 세션부터 쓸 수 있습니다."),
+              "첫 세션: 한 줄 안내에 기록 담당을 이번 세션에 쓸 수 없음을 표시")
         r = phook("codex", {"hook_event_name": "SessionStart", "session_id": "px1", "cwd": str(pwt)})
         xctx = ctx_of(r)
         check(r.returncode == 0 and "[개인 지침]" in xctx and str(plug2 / "skills") in xctx
@@ -4045,8 +4014,8 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         bash(5)
         out = on_stop(P, "claude", ev("Stop", last_assistant_message="끝"))
         reason = (out or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
-        check("이슈 노트 점검" in reason and CLAUDE_KEEPER in reason and "checkpoint none" in reason
-              and "<!--" not in reason, "claude: 작업한 턴 → 되돌림(답 본문 표시 대신 checkpoint 명령 안내)")
+        expected_reason = f"[이슈 노트 점검] `{P.skill_dir / 'SKILL.md'}`의 ‘턴 끝 맥락 점검’ 절차를 따르세요."
+        check(reason == expected_reason, "claude: 작업한 턴 → 스킬을 가리키는 한 줄로 되돌림")
         check(not stops(stop_hook_active=True), "claude: 한 번 물은 뒤에는 또 막지 않음(무한 반복 없음)")
         on_prompt(P, "claude", ev("UserPromptSubmit"))
         check(stops(), "claude: 점검을 미룬 작업은 다음 턴에 다시 물음")
@@ -4086,7 +4055,9 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         bash(1)
         out = on_stop(P, "claude", ev("Stop"))
         ctx = (out or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
-        check("실패 3회" in ctx and "이어진 작업" in ctx, "claude: 실패 횟수와 이어진 작업 안내")
+        with session_state(P, "claude", ev("Stop")["session_id"]) as st:
+            check(ctx == expected_reason and st["turn"]["fails"] == 3 and st["turn"]["carried"] > 0,
+                  "claude: 실패와 이어진 작업을 집계하고 한 줄로 안내")
         checkpoint("none")
         check(not stops(), "claude: (정리) 닫힘")
         on_prompt(P, "claude", ev("UserPromptSubmit"))
@@ -4126,8 +4097,8 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         for _ in range(4):
             on_tool(P, "codex", cev("PostToolUse", turn_id="u1", tool_name="Bash", tool_input={"command": "rg x"}), False)
         out = on_stop(P, "codex", cev("Stop", turn_id="u1", last_assistant_message="done"))
-        check(out and out.get("decision") == "block" and CODEX_KEEPER in out.get("reason", "")
-              and "checkpoint none" in out.get("reason", ""), "codex: 점검 신호 없음 → block + Terra 기록 담당·checkpoint 안내")
+        check(out and out.get("decision") == "block" and out.get("reason") == expected_reason,
+              "codex: 점검 신호 없음 → 스킬을 가리키는 한 줄로 되돌림")
         check(on_stop(P, "codex", cev("Stop", turn_id="u1", stop_hook_active=True)) is None, "codex: 한 번 물은 뒤에는 막지 않음")
         on_prompt(P, "codex", cev("UserPromptSubmit", turn_id="u3"))
         on_tool(P, "codex", cev("PostToolUse", turn_id="u3", tool_name="apply_patch",
@@ -4228,7 +4199,9 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         on_prompt(P, "claude", ev("UserPromptSubmit"))       # 하위 에이전트 보고 알림
         out = on_stop(P, "claude", ev("Stop"))
         ctx = (out or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
-        check("하위 에이전트가 고친 파일 2개" in ctx, "메인이 닫힌 뒤 하위 에이전트가 고친 파일은 다음 턴에 한 번 점검")
+        with session_state(P, "claude", ev("Stop")["session_id"]) as st:
+            check(ctx == expected_reason and st["turn"]["edits"] == 2 and not st["bg"],
+                  "메인이 닫힌 뒤 하위 에이전트가 고친 파일은 다음 턴에 한 번 점검")
         close_claude()
         on_prompt(P, "codex", cev("UserPromptSubmit", turn_id="w1"))
         on_tool(P, "codex", cev("PostToolUse", turn_id="w1", tool_name="spawn_agent",
