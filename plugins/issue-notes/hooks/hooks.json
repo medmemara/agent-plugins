@@ -7,7 +7,8 @@
           {
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook claude || true",
-            "timeout": 20
+            "timeout": 20,
+            "statusMessage": "Issue Notes · 맥락 불러오기"
           }
         ]
       }
@@ -18,7 +19,8 @@
           {
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook claude || true",
-            "timeout": 5
+            "timeout": 5,
+            "statusMessage": "Issue Notes · 요청 기록"
           }
         ]
       }
@@ -30,7 +32,8 @@
           {
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook claude || true",
-            "timeout": 10
+            "timeout": 10,
+            "statusMessage": "Issue Notes · 도구 사용 기록"
           }
         ]
       }
@@ -42,7 +45,8 @@
           {
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook claude || true",
-            "timeout": 10
+            "timeout": 10,
+            "statusMessage": "Issue Notes · 도구 오류 기록"
           }
         ]
       }
@@ -53,7 +57,8 @@
           {
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook claude || true",
-            "timeout": 10
+            "timeout": 10,
+            "statusMessage": "Issue Notes · 턴 끝 점검"
           }
         ]
       }
@@ -64,7 +69,8 @@
           {
             "type": "command",
             "command": "PY=/usr/bin/python3; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"${CLAUDE_PLUGIN_ROOT}/skills/context-maintainer/scripts/hook.py\" hook claude || true",
-            "timeout": 5
+            "timeout": 5,
+            "statusMessage": "Issue Notes · 세션 종료 기록"
           }
         ]
       }
