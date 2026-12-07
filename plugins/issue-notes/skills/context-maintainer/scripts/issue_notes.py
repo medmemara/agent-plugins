@@ -1929,9 +1929,10 @@ def format_problems(P: Paths, probs: List[Problem], limit: int) -> str:
     label = {"error": "오류", "warn": "경고", "info": "참고"}
     shown = probs[:limit]
     more = len(probs) - len(shown)
-    lines = [f"[이슈 노트 점검] 고칠 것 {len(probs)}개. 주 작업을 먼저 하세요. 노트 문제는 기록 담당"
-             f"(Claude `{CLAUDE_KEEPER}`, Codex `{CODEX_KEEPER}`)에게 맡기고, 설치 문제는 `install` 로 고칩니다. "
-             "읽기 전용 요청이면 보고만 하세요."]
+    who = ("직접 고치고" if cloud_session()          # 클라우드에는 기록 담당이 없다
+           else f"기록 담당(Claude `{CLAUDE_KEEPER}`, Codex `{CODEX_KEEPER}`)에게 맡기고")
+    lines = [f"[이슈 노트 점검] 고칠 것 {len(probs)}개. 주 작업을 먼저 하세요. 노트 문제는 {who}, "
+             "설치 문제는 `install` 로 고칩니다. 읽기 전용 요청이면 보고만 하세요."]
     lines += [f"- ({label.get(p.level, p.level)}) {p.msg}" for p in shown]
     if more > 0:
         lines.append(f"- … {more}개 더: `{P.tool()} lint`")
@@ -2210,8 +2211,9 @@ def candidates_note(P: Paths) -> str:
         return ""
     shown = items[-CANDIDATE_SHOW:]
     lines = [f"[이슈 노트] 지난 세션에서 남기지 못한 맥락 {len(items)}건입니다(읽기 전용 턴의 후보, 점검 없이 끝난 세션). "
-             "주 작업을 먼저 하세요. 이어서 하는 작업이면 그 노트가 최신인지 확인하고, 남길 만한 것만 기록 담당에게 "
-             "맡기세요. 이미 반영됐거나 필요 없으면 넘어가세요."]
+             "주 작업을 먼저 하세요. 이어서 하는 작업이면 그 노트가 최신인지 확인하고, 남길 만한 것만 "
+             + ("직접 노트에 남기세요. " if cloud_session() else "기록 담당에게 맡기세요. ")
+             + "이미 반영됐거나 필요 없으면 넘어가세요."]
     label = {"candidate": "후보", "unchecked": "점검 없이 끝남"}
     lines += [f"- {str(r.get('at', ''))[:16]} [{label[r['kind']]}] `{r.get('cwd', '')}`: {r['summary']}"
               for r in shown]
@@ -2554,6 +2556,8 @@ def run_hook(tool: str) -> int:
         event = str(data.get("hook_event_name") or "")
         starts = hook_starts(tool, data)
         P = default_paths(starts, tool)
+        if P is not None and not runtime_ok(P):
+            P = None                    # 실행 기록 폴더가 저장소 밖을 가리킨다: 아무것도 쓰지 않는다(고정하지도 않는다)
         if P is not None and len(starts) > 1 and tool == "claude":
             pin = cloud_pin_file(data.get("session_id"))
             if pin is not None and not pin.exists():
@@ -2561,8 +2565,6 @@ def run_hook(tool: str) -> int:
                     pin.parent.mkdir(parents=True, exist_ok=True)
                     pin.write_text(next((s for s in starts[1:] if git_main(Path(s)) == P.main), str(P.main)),
                                    encoding="utf-8")
-        if P is not None and not runtime_ok(P):
-            P = None                    # 실행 기록 폴더가 저장소 밖을 가리킨다: 아무것도 쓰지 않는다
         if P is not None:
             ensure_runtime(P)
         out = handle_hook(P, tool, data) if P is not None else None   # 플러그인인데 켠 저장소 밖: 아무것도 안 한다
@@ -3665,9 +3667,12 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         check((cm / "CLAUDE.local.md").is_symlink() and "CLOUD_RULE_MARK" in cctx and COMPACT_NOTE_CLOUD in cctx
               and COMPACT_NOTE not in cctx,
               "클라우드: 압축 뒤에도 개인 지침·인덱스를 다시 넣음(Claude 가 저장소 위에서 시작해 스스로 못 읽는다)")
+        bad_note = cm / NOTES_REL / "2026-01-01-cloud-lint" / "notes.md"
+        bad_note.parent.mkdir(parents=True)
+        bad_note.write_text("# 상태 줄이 없는 노트\n", encoding="utf-8")
         cc2 = chook({"hook_event_name": "SessionStart", "source": "compact", "cwd": str(cm)}, "1", cm)
         cctx2 = ((json.loads(cc2.stdout or "{}").get("hookSpecificOutput") or {}).get("additionalContext") or "")
-        check("CLOUD_RULE_MARK" in cctx2,
+        check("CLOUD_RULE_MARK" in cctx2 and "고칠 것" in cctx2 and "기록 담당" not in cctx2.replace(CLOUD_NOTE, ""),
               "클라우드: cd 로 저장소 안에 들어간 뒤 압축돼도 개인 지침을 다시 넣음(세션 시작 폴더로 판단)")
         sctx = ((json.loads(cst.stdout or "{}").get("hookSpecificOutput") or {}).get("additionalContext") or "")
         check(CLOUD_STOP_NOTE in sctx and "다음 세션부터" not in sctx,
