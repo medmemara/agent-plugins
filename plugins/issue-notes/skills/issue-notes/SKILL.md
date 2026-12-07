@@ -13,6 +13,7 @@ description: issue-notes 플러그인을 켠 저장소에서 버그 조사, 재�
 - 노트: 작업하는 checkout 의 `docs/issues/YYYY-MM-DD-<slug>/notes.md`. 보통은 지금 worktree 다.
   - 예: `docs/issues/2026-01-15-login-timeout/notes.md`
   - 그 작업 브랜치와 같이 커밋해도 된다. 커밋은 사용자가 요청할 때만 한다.
+  - 클라우드 세션(Claude Code on the web, 프로젝트 스레드)은 예외다. 작업 공간이 끝나면 사라진다. 작업을 커밋·푸시할 때 노트도 같이 넣는다. 안 넣으면 노트가 없어진다.
   - `.local/agent-context/`나 팀 문서 폴더에 두지 않는다. git 이 빼는 곳은 브랜치와 같이 가지 못한다. 팀 문서는 오래 가는 지식 자리다.
   - 날짜는 이슈가 시작되거나 처음 알려진 날이다. 오늘 날짜가 아니다.
 - 인덱스(index): 메인 체크아웃(main checkout) `AGENTS.local.md`의 `## Active Issues`. 훅이 모든 worktree 와 브랜치를 훑어 자동으로 만든다. 직접 고치지 않는다.
@@ -20,7 +21,7 @@ description: issue-notes 플러그인을 켠 저장소에서 버그 조사, 재�
   - 최신은 노트가 마지막으로 바뀐 때(작성 시각)로 고른다. 다른 사본의 옛 버전은 최신이 될 수 없다.
   - Status 가 `완료`로 시작하면 인덱스에서 빠진다. 다른 곳에 따로 열린 사본이 있으면 경고와 함께 남는다.
   - 15줄이 넘으면 나머지는 `$T index`로 본다.
-- 커밋 안 된 노트는 훅이 `.local/agent-context/note-backups/`에 사본을 남긴다. worktree 를 지워도 살릴 수 있다.
+- 커밋 안 된 노트는 훅이 `.local/agent-context/note-backups/`에 사본을 남긴다. worktree 를 지워도 살릴 수 있다. 클라우드 세션에서는 이 사본도 같이 사라진다.
 
 ## 누가 쓰나
 
@@ -30,6 +31,7 @@ description: issue-notes 플러그인을 켠 저장소에서 버그 조사, 재�
   - Codex: 사용자 지정 에이전트 `issue_notes_keeper` (최신 Terra, effort high)를 spawn 한다.
   - 브리프: 대상 노트(지금 checkout 경로, 없으면 새 이슈 제목·시작일), 확인된 사실+근거, 배제한 가설+근거, 남은 가설, 다음 스텝·명령, 교훈 후보, 읽기 전용 여부.
   - 맡길 수 없을 때만 아래 도구와 형식으로 직접 짧게 쓴다. 설치 뒤 첫 세션이 그렇다(기록 담당을 아직 부를 수 없다).
+  - 클라우드 세션도 그렇다. 사용자 폴더가 세션마다 새로 생겨서 기록 담당을 만들지 않는다.
 
 ## 다른 브랜치에 있는 노트
 

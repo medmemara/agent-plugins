@@ -55,7 +55,7 @@ description: issue-notes 플러그인을 켠 저장소에서 에이전트 맥락
 2. 있으면 기록 담당(keeper)에게 맡긴다. 맡기면 그것이 점검 기록이다. 브리프 항목은 `issue-notes` 스킬을 따른다.
    - Claude: Agent 도구, subagent_type `issue-notes-keeper`. model 인자는 넘기지 않는다. 넘기면 정의 파일의 Sonnet·effort high 대신 그 모델로 돈다.
    - Codex: 사용자 지정 에이전트 `issue_notes_keeper`(최신 Terra, effort high).
-   - 턴 끝 안내에 기록 담당을 다음 세션부터 쓸 수 있다고 나오면, 이번 세션에 남길 내용은 `issue-notes` 스킬 절차에 따라 직접 기록한다. 읽기 전용 요청은 아래 `checkpoint candidate` 절차를 따른다.
+   - 턴 끝 안내에 기록 담당을 다음 세션부터 쓸 수 있다고 나오거나 클라우드라 기록 담당이 없다고 나오면, 이번 세션에 남길 내용은 `issue-notes` 스킬 절차에 따라 직접 기록한다. 읽기 전용 요청은 아래 `checkpoint candidate` 절차를 따른다.
 3. 남길 것이 없으면 `$T checkpoint none`. 읽기 전용이면 저장소 파일을 고치지 않고 `$T checkpoint candidate "<한 줄 요약>"`(실행 기록 `.local/agent-context/checkpoints.log`에만 쓴다). candidate 는 다음 세션 시작 때 다시 보여 준다. 실행 기록조차 쓰면 안 되는 요청이면 후보를 답에만 적는다.
    - 같은 줄에서 `T=…/issue_notes.py;`를 먼저 쓰거나 전체 경로로 쓴다. 메인 에이전트의 도구 훅이 이 명령을 보고 턴을 닫는다. 하위 에이전트나 자식 프로세스가 돌린 checkpoint 는 메인 턴을 닫지 못한다.
    - Codex worktree 세션에서는 샌드박스(sandbox)가 메인 체크아웃 쓰기를 막을 수 있다. 그러면 `checkpoint`가 `점검 기록 대기:`를 찍고 훅이 대신 기록한다. 그것으로 끝이다.
