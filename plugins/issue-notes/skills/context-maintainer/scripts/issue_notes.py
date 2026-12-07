@@ -469,9 +469,38 @@ def safe_cwd() -> str:
         return ""
 
 
+def cloud_session() -> bool:
+    """사라지는 클라우드 작업 공간인가(Claude Code 클라우드 세션·프로젝트 스레드).
+    CLAUDE_CODE_REMOTE=true 와 클라우드 환경 종류(CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE)가 둘 다 있을 때만 본다
+    (내 컴퓨터에서 도는 원격 조종 세션이 REMOTE 만 줄 수 있어서다).
+    ISSUE_NOTES_CLOUD 가 있으면 그 값(1/0)을 따른다(검사용, 또는 다른 클라우드에서 직접 켤 때)."""
+    forced = (os.environ.get("ISSUE_NOTES_CLOUD") or "").strip().lower()
+    if forced:
+        return forced in ("1", "true", "yes")
+    return ((os.environ.get("CLAUDE_CODE_REMOTE") or "").strip().lower() in ("1", "true")
+            and bool((os.environ.get("CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE") or "").strip()))
+
+
+def cloud_starts(start: str, prefer: str = "") -> List[str]:
+    """클라우드 세션은 저장소 위 폴더(프로젝트 스레드의 /home/claude 등)에서 시작할 수 있다. 그 폴더가 checkout 이
+    아니면 바로 아래의 checkout 들을 후보에 더한다. prefer(지금 폴더)가 든 checkout 이 먼저, 나머지는 이름 순서.
+    맥·로컬 세션(클라우드 아님)은 그대로 start 만 본다. 링크로 둔 폴더는 보지 않는다."""
+    if not start or not cloud_session() or checkout_top(Path(start)) is not None:
+        return [start]
+    try:
+        kids = sorted(e.path for e in os.scandir(start)
+                      if e.is_dir(follow_symlinks=False) and os.path.exists(os.path.join(e.path, ".git")))
+    except OSError:
+        kids = []
+    if prefer:
+        kids.sort(key=lambda k: not is_within(Path(prefer), Path(k)))   # 안정 정렬: 지금 폴더가 든 것만 앞으로
+    return [start] + kids
+
+
 def need_paths() -> Paths:
     """명령용. 켠 저장소 밖에서 부르면 멈춘다. 지금 폴더 다음으로 Claude 가 준 세션 폴더도 본다."""
-    P = default_paths([safe_cwd(), os.environ.get("CLAUDE_PROJECT_DIR") or ""])
+    cwd = safe_cwd()
+    P = default_paths(cloud_starts(cwd) + cloud_starts(os.environ.get("CLAUDE_PROJECT_DIR") or "", cwd))
     if P is not None and not runtime_ok(P):
         raise SystemExit(f"실행 기록 폴더가 저장소 밖을 가리키는 링크라 쓰지 않는다: {P.runtime}")
     if P is not None:
@@ -495,7 +524,7 @@ def is_within(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
         return True
-    except ValueError:
+    except (ValueError, OSError, RuntimeError):
         return False
 
 
@@ -1691,7 +1720,8 @@ def repair(P: Paths, tool: Optional[str] = None) -> List[str]:
             if (entry / "SKILL.md").is_file() and symlink(P.agents_skills / entry.name,
                                                           f"../../.claude/skills/{entry.name}"):
                 done.append(f".agents/skills/{entry.name} 링크")
-    done += sync_agents(P)
+    if not cloud_session():             # 클라우드는 사용자 폴더가 세션마다 사라져 기록 담당을 부를 수 없다(만들지 않는다)
+        done += sync_agents(P)
     if P.plugin and tool in ("claude", "codex"):
         # Claude 플러그인 훅은 신뢰 단계 없이 돈다 → 지금 도는 것이 곧 켜진 것이라 개인 Claude 훅을 치운다.
         # Codex 는 훅마다 신뢰가 필요하고 플러그인이 바뀌면 조용히 꺼질 수 있어서, 개인 Codex 훅은 자동으로 지우지 않는다
@@ -1821,6 +1851,8 @@ def lint(P: Paths, cwd: Optional[Path] = None, copies: Optional[Dict[str, List[D
         err(str(e))
     if texts is None:
         err(f"기록 담당 정본이 없다: {P.keeper_template}")
+    elif cloud_session():
+        info("클라우드 세션이라 기록 담당(keeper)을 만들지 않는다. 노트는 issue-notes 절차대로 직접 쓴다.")
     else:
         for path, text, label in ((P.claude_agent, texts[0], "Claude"), (P.codex_agent, texts[1], "Codex")):
             if path.is_file() and not is_generated_keeper(path):
@@ -1897,9 +1929,10 @@ def format_problems(P: Paths, probs: List[Problem], limit: int) -> str:
     label = {"error": "오류", "warn": "경고", "info": "참고"}
     shown = probs[:limit]
     more = len(probs) - len(shown)
-    lines = [f"[이슈 노트 점검] 고칠 것 {len(probs)}개. 주 작업을 먼저 하세요. 노트 문제는 기록 담당"
-             f"(Claude `{CLAUDE_KEEPER}`, Codex `{CODEX_KEEPER}`)에게 맡기고, 설치 문제는 `install` 로 고칩니다. "
-             "읽기 전용 요청이면 보고만 하세요."]
+    who = ("직접 고치고" if cloud_session()          # 클라우드에는 기록 담당이 없다
+           else f"기록 담당(Claude `{CLAUDE_KEEPER}`, Codex `{CODEX_KEEPER}`)에게 맡기고")
+    lines = [f"[이슈 노트 점검] 고칠 것 {len(probs)}개. 주 작업을 먼저 하세요. 노트 문제는 {who}, "
+             "설치 문제는 `install` 로 고칩니다. 읽기 전용 요청이면 보고만 하세요."]
     lines += [f"- ({label.get(p.level, p.level)}) {p.msg}" for p in shown]
     if more > 0:
         lines.append(f"- … {more}개 더: `{P.tool()} lint`")
@@ -1924,8 +1957,9 @@ def personal_context(P: Paths, tool: str) -> str:
     skills = ", ".join(f"`{P.skills / s / 'SKILL.md'}`" for s in SKILLS[:2])
     if tool == "codex":
         head = (f"[개인 지침] Codex는 `{P.local_md}`(개인, git 제외)를 직접 읽지 않아서 훅이 넣습니다. "
-                f"절차가 필요하면 이 스킬 파일을 읽으세요: {skills}. 기록은 사용자 지정 에이전트 "
-                f"`{CODEX_KEEPER}`에게 맡깁니다.")
+                f"절차가 필요하면 이 스킬 파일을 읽으세요: {skills}. "
+                + ("기록은 직접 씁니다(클라우드에는 기록 담당이 없습니다)." if cloud_session()
+                   else f"기록은 사용자 지정 에이전트 `{CODEX_KEEPER}`에게 맡깁니다."))
     else:
         head = (f"[개인 지침] Claude 가 이 checkout 에서 개인 지침을 스스로 읽지 않아서 훅이 넣습니다. "
                 f"정본: `{P.local_md}`.")
@@ -1945,9 +1979,19 @@ COMPACT_NOTE = ("[이슈 노트] 컨텍스트가 압축됐습니다. 진행 중�
                 "압축 전에 알게 된 사실이 노트에 없으면 기록 담당에게 맡겨 남기세요.")
 
 
+CLOUD_NOTE = ("[이슈 노트] 클라우드 세션입니다. 작업 공간이 끝나면 사라지므로 docs/issues 노트는 작업 브랜치에 같이 커밋·푸시해야 "
+              "남습니다. 기록 담당(keeper)은 없으니 노트는 issue-notes 절차대로 직접 씁니다. "
+              "AGENTS.local.md·.local/agent-context(후보·점검 기록 포함)는 이 세션에만 있으니, 다음에 볼 것은 노트에 씁니다.")
+COMPACT_NOTE_CLOUD = ("[이슈 노트] 컨텍스트가 압축됐습니다. 진행 중인 이슈가 있으면 이슈 노트를 다시 읽고 이어가세요. "
+                      "압축 전에 알게 된 사실이 노트에 없으면 직접 노트에 남기세요.")
+CLOUD_STOP_NOTE = "클라우드라 기록 담당 없이 직접 쓰고, 노트는 작업 브랜치에 커밋·푸시해야 남습니다."
+
+
 def review_note(days: int) -> str:
+    who = "직접 context-maintainer의 '정리 패스'를 하세요" if cloud_session() \
+        else "기록 담당에게 context-maintainer의 '정리 패스'를 맡기세요"
     return (f"[이슈 노트] 맥락 정리 시기입니다(마지막 정리 {days}일 전). 사용자의 주 작업을 먼저 끝내고, "
-            "끝에 기록 담당에게 context-maintainer의 '정리 패스'를 맡기세요. 읽기 전용 요청이면 건너뛰세요.")
+            f"끝에 {who}. 읽기 전용 요청이면 건너뛰세요.")
 
 
 # ---------------------------------------------------------------- 훅 처리
@@ -2170,8 +2214,9 @@ def candidates_note(P: Paths) -> str:
         return ""
     shown = items[-CANDIDATE_SHOW:]
     lines = [f"[이슈 노트] 지난 세션에서 남기지 못한 맥락 {len(items)}건입니다(읽기 전용 턴의 후보, 점검 없이 끝난 세션). "
-             "주 작업을 먼저 하세요. 이어서 하는 작업이면 그 노트가 최신인지 확인하고, 남길 만한 것만 기록 담당에게 "
-             "맡기세요. 이미 반영됐거나 필요 없으면 넘어가세요."]
+             "주 작업을 먼저 하세요. 이어서 하는 작업이면 그 노트가 최신인지 확인하고, 남길 만한 것만 "
+             + ("직접 노트에 남기세요. " if cloud_session() else "기록 담당에게 맡기세요. ")
+             + "이미 반영됐거나 필요 없으면 넘어가세요."]
     label = {"candidate": "후보", "unchecked": "점검 없이 끝남"}
     lines += [f"- {str(r.get('at', ''))[:16]} [{label[r['kind']]}] `{r.get('cwd', '')}`: {r['summary']}"
               for r in shown]
@@ -2214,6 +2259,13 @@ def claude_reads_local(P: Paths, top: Path) -> bool:
 def on_session_start(P: Paths, tool: str, data: Dict) -> Optional[Dict]:
     cwd = Path(data.get("cwd") or os.getcwd())
     ok, top = in_repo(P, cwd)
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
+    # 세션이 저장소 위 폴더에서 시작했나(지금 cd 로 저장소 안에 있어도). 그러면 Claude 는 저장소 지침을 스스로 못 읽었다
+    above = tool == "claude" and cloud_session() and bool(project) and checkout_top(Path(project)) is None
+    if not ok and cloud_session():      # 저장소 위 폴더에서 시작한 클라우드 세션: 찾은 메인 체크아웃에서 시작한 것으로 본다
+        cwd = P.main
+        ok, top = in_repo(P, cwd)
+        above = True                    # Claude 는 저장소의 CLAUDE.md·CLAUDE.local.md 를 스스로 읽지 않았다
     if not ok:
         return None
     parts: List[str] = []
@@ -2228,8 +2280,8 @@ def on_session_start(P: Paths, tool: str, data: Dict) -> Optional[Dict]:
             failed.append(name)
             return default
 
-    had_claude_md = top is not None and has_claude_md(top)
-    had_local = top is not None and claude_reads_local(P, top)
+    had_claude_md = top is not None and not above and has_claude_md(top)
+    had_local = top is not None and not above and claude_reads_local(P, top)
     personal = ""
     fixed = step("repair", lambda: repair(P, tool), []) or []
     label = "Claude" if tool == "claude" else "Codex"
@@ -2250,7 +2302,9 @@ def on_session_start(P: Paths, tool: str, data: Dict) -> Optional[Dict]:
     if fixed:
         parts.append("[이슈 노트] 훅이 설정을 자동으로 맞췄습니다: " + "; ".join(fixed))
     if data.get("source") == "compact":
-        parts.append(COMPACT_NOTE)
+        parts.append(COMPACT_NOTE_CLOUD if cloud_session() else COMPACT_NOTE)
+    if cloud_session():
+        parts.append(CLOUD_NOTE)
     if copies is not None:
         shown = step("lint", lambda: [p for p in lint(P, cwd, copies) if p.level in ("error", "warn")], []) or []
         if shown:
@@ -2393,7 +2447,9 @@ def on_stop(P: Paths, tool: str, data: Dict) -> Optional[Dict]:
         with contextlib.suppress(Exception):
             ensure_tool_link(P, only_missing=True)
     reason = f"[이슈 노트 점검] `{P.skill_dir / 'SKILL.md'}`의 ‘턴 끝 맥락 점검’ 절차를 따르세요."
-    if st.get("keeper_fresh"):
+    if cloud_session():
+        reason += " " + CLOUD_STOP_NOTE
+    elif st.get("keeper_fresh"):
         reason += " 기록 담당은 다음 세션부터 쓸 수 있습니다."
     if tool == "claude":
         return {"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": reason}}
@@ -2463,16 +2519,31 @@ def dispatch_hook(P: Paths, tool: str, event: str, data: Dict) -> Optional[Dict]
     return None
 
 
+def cloud_pin_file(sid: object) -> Optional[Path]:
+    """클라우드 세션이 저장소 위 폴더에서 시작했을 때 처음 고른 저장소를 적어 두는 파일(세션마다 하나).
+    사용자 폴더 아래라 컨테이너와 같이 사라진다."""
+    if not sid:
+        return None
+    home = Path(os.environ.get("ISSUE_NOTES_AGENT_HOME") or Path.home())
+    return home / ".cache" / "issue-notes" / "cloud-sessions" / re.sub(r"[^A-Za-z0-9_.-]", "_", str(sid))
+
+
 def hook_starts(tool: str, data: Dict) -> List[str]:
     """플러그인 모양에서 메인 체크아웃을 찾을 폴더 순서. 세션이 시작한 저장소에 묶는다.
     Claude 는 세션을 시작한 폴더(CLAUDE_PROJECT_DIR)만 본다. 켠 저장소에서 시작한 세션만 다루고(도중에 cd 로 켠 저장소 밖에
     가도 계속 센다), 켠 저장소 밖에서 시작해 cd 로 들어온 세션은 다루지 않는다(그 세션은 SessionStart 를 안 거쳤다).
     Codex 는 훅 프로세스 폴더가 세션 폴더다(실제 실행으로 확인). 도구 훅 입력의 cwd 는 그 명령의 작업 폴더라
-    다른 저장소일 수 있어서 보지 않는다."""
+    다른 저장소일 수 있어서 보지 않는다.
+    클라우드 세션이 저장소 위 폴더에서 시작했으면 바로 아래의 checkout 들도 본다(cloud_starts)."""
     project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
     if tool == "claude":
-        return [project] if project else [safe_cwd()]
-    return [safe_cwd()]                 # 도구 훅 입력의 cwd 는 명령의 작업 폴더(다른 저장소일 수 있다)라 쓰지 않는다
+        starts = cloud_starts(project or safe_cwd(), safe_cwd())
+        pin = cloud_pin_file(data.get("session_id")) if len(starts) > 1 else None
+        stored = read_text(pin).strip() if pin is not None else ""
+        if stored and stored in starts:
+            return [stored]             # 세션 도중 cd 로 다른 켠 저장소에 들어가도 처음 고른 저장소에 묶는다
+        return starts
+    return cloud_starts(safe_cwd())     # 도구 훅 입력의 cwd 는 명령의 작업 폴더(다른 저장소일 수 있다)라 쓰지 않는다
 
 
 def run_hook(tool: str) -> int:
@@ -2486,9 +2557,17 @@ def run_hook(tool: str) -> int:
         if not isinstance(data, dict):
             data = {}
         event = str(data.get("hook_event_name") or "")
-        P = default_paths(hook_starts(tool, data), tool)
+        starts = hook_starts(tool, data)
+        P = default_paths(starts, tool)
         if P is not None and not runtime_ok(P):
-            P = None                    # 실행 기록 폴더가 저장소 밖을 가리킨다: 아무것도 쓰지 않는다
+            P = None                    # 실행 기록 폴더가 저장소 밖을 가리킨다: 아무것도 쓰지 않는다(고정하지도 않는다)
+        if P is not None and len(starts) > 1 and tool == "claude":
+            pin = cloud_pin_file(data.get("session_id"))
+            if pin is not None and not pin.exists():
+                with contextlib.suppress(OSError):
+                    pin.parent.mkdir(parents=True, exist_ok=True)
+                    pin.write_text(next((s for s in starts[1:] if git_main(Path(s)) == P.main), str(P.main)),
+                                   encoding="utf-8")
         if P is not None:
             ensure_runtime(P)
         out = handle_hook(P, tool, data) if P is not None else None   # 플러그인인데 켠 저장소 밖: 아무것도 안 한다
@@ -3026,9 +3105,10 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
     tmp = Path(tempfile.mkdtemp(prefix="issue-notes-selftest-")).resolve()
     keys = ("ISSUE_NOTES_MAIN", "ISSUE_NOTES_AGENT_HOME", "ISSUE_NOTES_CODEX_MODELS",
             "ISSUE_NOTES_INLINE_REFRESH", "CLAUDE_CODE_SESSION_ID", "ISSUE_NOTES_PLUGIN_ROOT",
-            "CLAUDE_PROJECT_DIR")
+            "CLAUDE_PROJECT_DIR", "ISSUE_NOTES_CLOUD")
     saved = {k: os.environ.get(k) for k in keys}
     old_cwd = os.getcwd()
+    os.environ["ISSUE_NOTES_CLOUD"] = "0"   # 기본 검사는 로컬 동작으로 본다(클라우드에서 돌려도 같다). 클라우드 동작은 따로 본다
     try:
         main, home, models = tmp / "repo", tmp / "home", tmp / "models.json"
         main.mkdir(parents=True)
@@ -3260,7 +3340,7 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         penv = {k: v for k, v in os.environ.items()
                 if not k.startswith("ISSUE_NOTES_") and k not in ("CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME")}
         penv.update(ISSUE_NOTES_AGENT_HOME=str(home2), ISSUE_NOTES_CODEX_MODELS=str(models),
-                    ISSUE_NOTES_INLINE_REFRESH="1")
+                    ISSUE_NOTES_INLINE_REFRESH="1", ISSUE_NOTES_CLOUD="0")
 
         def phook(tool: str, payload: Dict, **extra: str) -> subprocess.CompletedProcess:
             script = pscript if tool == "claude" else pscript2
@@ -3524,15 +3604,108 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         check((fresh / ".local" / "agent-context").is_dir() and ".local" not in st_out
               and "/.local/agent-context/" in read_text(fresh / ".git" / "info" / "exclude"),
               "실행 기록 폴더: 처음 만들기 전에 git 제외 목록부터 넣음(명령만 돌려도 커밋에 안 섞임)")
+        pycache = (plug2 / SCRIPT_IN_PLUGIN).with_name("__pycache__")
+        shutil.rmtree(pycache, ignore_errors=True)       # 앞 검사가 켠 저장소에서 불러 만든 캐시는 지운다
         rh = subprocess.run(["/bin/sh", "-c", plugin_hook_command("codex")], cwd=str(other), capture_output=True, text=True,
                             input=json.dumps({"hook_event_name": "Stop", "session_id": "ph"}),
                             env=dict(penv, CLAUDE_PLUGIN_ROOT=str(plug2)))
+        rh_loaded = pycache.exists()                     # 켜지 않은 저장소: 큰 스크립트를 불러오지 않았다(캐시 없음)
         rk = subprocess.run(["/bin/sh", "-c", plugin_hook_command("codex")], cwd=str(pwt), capture_output=True, text=True,
                             input=json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "pk", "turn_id": "k1"}),
                             env=dict(penv, CLAUDE_PLUGIN_ROOT=str(plug2)))
-        check(rh.returncode == 0 and rh.stdout.strip() == "{}" and not (plug2 / SCRIPT_IN_PLUGIN).with_name("__pycache__").exists()
+        check(rh.returncode == 0 and rh.stdout.strip() == "{}" and not rh_loaded
               and rk.returncode == 0 and state_path(PL, "codex", "pk").is_file(),
               "훅 입구(hook.py): 켜지 않은 저장소에서는 큰 스크립트를 안 읽고 끝냄(Codex Stop 은 {}), 켠 저장소에서는 처리")
+        # 클라우드 세션(프로젝트 스레드): 저장소 위 폴더(/home/claude 모양)에서 시작해도 아래의 켠 저장소를 찾는다.
+        # 기록 담당은 만들지 않고(사용자 폴더가 사라진다), 노트를 커밋·푸시하라고 알린다. 로컬(클라우드 아님)은 예전대로 안 일한다.
+        cpar = tmp / "cloud home"
+        cm = cpar / "repo"
+        cm.mkdir(parents=True)
+        (cpar / "aaa not enabled").mkdir()
+        run("git", "init", "-q", "-b", "main", cwd=cpar / "aaa not enabled")
+        run("git", "init", "-q", "-b", "main", cwd=cm)
+        (cm / ".claude").mkdir()
+        (cm / ".claude" / "settings.json").write_text(json.dumps({"enabledPlugins": {f"{PLUGIN_NAME}@agent-plugins": True}}))
+        run("git", "add", ".claude/settings.json", cwd=cm)
+        run("git", "commit", "-qm", "init", cwd=cm)
+        home3 = tmp / "home3"
+        cenv = dict(penv, ISSUE_NOTES_AGENT_HOME=str(home3), CLAUDE_PLUGIN_ROOT=str(plug), CLAUDE_PROJECT_DIR=str(cpar))
+        cenv.pop("CLAUDE_CODE_REMOTE", None)
+
+        def chook(payload: Dict, cloud: Optional[str], where: Optional[Path] = None) -> subprocess.CompletedProcess:
+            e = dict(cenv)
+            e.pop("CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE", None)
+            if cloud in (None, "remote-only"):  # 실제 환경 변수로 판정(remote-only: 내 컴퓨터의 원격 조종 모양)
+                e.pop("ISSUE_NOTES_CLOUD", None)
+                e["CLAUDE_CODE_REMOTE"] = "true"
+                if cloud is None:
+                    e["CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE"] = "cloud_default"
+            else:
+                e["ISSUE_NOTES_CLOUD"] = cloud
+            return subprocess.run(["/bin/sh", "-c", plugin_hook_command("claude")], cwd=str(where or cpar), input=json.dumps(
+                dict({"session_id": "cl1", "cwd": str(cpar)}, **payload)), capture_output=True, text=True, env=e, timeout=120)
+        local = chook({"hook_event_name": "SessionStart", "source": "startup"}, "0")
+        check(local.returncode == 0 and local.stdout.strip() == "" and not (cm / ".local").exists()
+              and not (cm / "AGENTS.local.md").exists(),
+              "클라우드 아님: 저장소 위 폴더에서 시작한 세션은 예전대로 아무것도 안 함")
+        ro = chook({"hook_event_name": "SessionStart", "source": "startup"}, "remote-only")
+        check(ro.returncode == 0 and ro.stdout.strip() == "" and not (cm / ".local").exists(),
+              "CLAUDE_CODE_REMOTE 만 있고 클라우드 환경 종류가 없으면(내 컴퓨터) 클라우드로 보지 않음")
+        cs = chook({"hook_event_name": "SessionStart", "source": "startup"}, None)
+        ctx = ((json.loads(cs.stdout or "{}").get("hookSpecificOutput") or {}).get("additionalContext") or "")
+        check(cs.returncode == 0 and CLOUD_NOTE in ctx and (cm / "AGENTS.local.md").is_file()
+              and not (cpar / "aaa not enabled" / ".local").exists()
+              and not (home3 / ".claude" / "agents" / f"{CLAUDE_KEEPER}.md").exists()
+              and not (home3 / ".codex" / "agents" / f"{CODEX_KEEPER}.toml").exists()
+              and "기록 담당" not in ctx.replace(CLOUD_NOTE, ""),
+              "클라우드: 저장소 위 폴더에서 시작해도 켠 저장소를 찾아 일하고, 기록 담당은 안 만들고, 커밋·푸시를 알림")
+        chook({"hook_event_name": "UserPromptSubmit"}, "1")
+        for _ in range(TOOL_THRESHOLD):
+            chook({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}, "1")
+        cst = chook({"hook_event_name": "Stop"}, "1")
+        with open(cm / "AGENTS.local.md", "a", encoding="utf-8") as f:
+            f.write("\n- CLOUD_RULE_MARK\n")
+        cc = chook({"hook_event_name": "SessionStart", "source": "compact"}, "1")
+        cctx = ((json.loads(cc.stdout or "{}").get("hookSpecificOutput") or {}).get("additionalContext") or "")
+        check((cm / "CLAUDE.local.md").is_symlink() and "CLOUD_RULE_MARK" in cctx and COMPACT_NOTE_CLOUD in cctx
+              and COMPACT_NOTE not in cctx,
+              "클라우드: 압축 뒤에도 개인 지침·인덱스를 다시 넣음(Claude 가 저장소 위에서 시작해 스스로 못 읽는다)")
+        bad_note = cm / NOTES_REL / "2026-01-01-cloud-lint" / "notes.md"
+        bad_note.parent.mkdir(parents=True)
+        bad_note.write_text("# 상태 줄이 없는 노트\n", encoding="utf-8")
+        cc2 = chook({"hook_event_name": "SessionStart", "source": "compact", "cwd": str(cm)}, "1", cm)
+        cctx2 = ((json.loads(cc2.stdout or "{}").get("hookSpecificOutput") or {}).get("additionalContext") or "")
+        check("CLOUD_RULE_MARK" in cctx2 and "고칠 것" in cctx2 and "기록 담당" not in cctx2.replace(CLOUD_NOTE, ""),
+              "클라우드: cd 로 저장소 안에 들어간 뒤 압축돼도 개인 지침을 다시 넣음(세션 시작 폴더로 판단)")
+        sctx = ((json.loads(cst.stdout or "{}").get("hookSpecificOutput") or {}).get("additionalContext") or "")
+        check(CLOUD_STOP_NOTE in sctx and "다음 세션부터" not in sctx,
+              "클라우드: 턴 끝 점검이 직접 쓰기와 커밋·푸시를 알림(다음 세션 기록 담당 안내 없음)")
+        os.environ["ISSUE_NOTES_CLOUD"] = "1"
+        try:
+            starts = cloud_starts(str(cpar))
+            inside = cloud_starts(str(cm / ".claude"))
+            preferred = cloud_starts(str(cpar), str(cm / ".claude"))
+        finally:
+            os.environ["ISSUE_NOTES_CLOUD"] = "0"
+        check(starts == [str(cpar), str(cpar / "aaa not enabled"), str(cm)] and inside == [str(cm / ".claude")]
+              and preferred == [str(cpar), str(cm), str(cpar / "aaa not enabled")]
+              and cloud_starts(str(cpar)) == [str(cpar)],
+              "클라우드 후보 폴더: 저장소 밖일 때만 바로 아래 checkout 을 더함(지금 폴더가 든 것 먼저, 로컬은 그대로)")
+        zz = cpar / "zzz enabled"                     # 켠 저장소가 둘: 세션은 처음 고른 저장소에 묶인다
+        zz.mkdir()
+        run("git", "init", "-q", "-b", "main", cwd=zz)
+        (zz / ".claude").mkdir()
+        (zz / ".claude" / "settings.json").write_text(json.dumps({"enabledPlugins": {f"{PLUGIN_NAME}@agent-plugins": True}}))
+        chook({"session_id": "pin1", "hook_event_name": "UserPromptSubmit"}, "1")
+        chook({"session_id": "pin1", "hook_event_name": "PostToolUse", "tool_name": "Bash",
+               "tool_input": {"command": "ls"}, "cwd": str(zz)}, "1", zz)
+        PC = Paths(cm.resolve(), home3, models, plug)
+        pinned = json.loads(read_text(state_path(PC, "claude", "pin1")) or "{}")
+        fresh_z = chook({"session_id": "pin2", "hook_event_name": "UserPromptSubmit", "cwd": str(zz)}, "1", zz)
+        check(((pinned.get("turn") or {}).get("tools") == 1) and not (zz / ".local" / "agent-context" / "state"
+                                                                   / "claude-pin1.json").exists()
+              and fresh_z.returncode == 0 and (zz / ".local" / "agent-context" / "state" / "claude-pin2.json").is_file(),
+              "클라우드: 켠 저장소가 여럿이면 세션은 처음 고른 저장소에 묶이고, 새 세션은 지금 폴더의 저장소를 고름")
         mf = tmp / "mode.md"
         mf.write_text("a\n")
         os.chmod(mf, 0o644)
@@ -3564,6 +3737,8 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         dot.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [
             {"type": "command", "command": "/x/.claude/skills/context-maintainer/scripts/issue_notes.py hook claude"}]}]}}))
         (tr / ".claude" / "settings.local.json").symlink_to(dot)
+        with open(tr / ".git" / "info" / "exclude", "a", encoding="utf-8") as f:
+            f.write("/.claude/settings.local.json\n")    # Claude Code 가 전역 제외 목록에 넣는 파일(그 설정이 없는 컴퓨터에서도 같게)
         PT = Paths(tr.resolve(), home2, models, plug)
         did = repair(Paths(tr.resolve(), home2, models, plug2), "codex") + repair(PT, "claude")
         check((tr / ".agents" / "skills" / SKILLS[0]).is_symlink() and (tr / ".claude" / "settings.local.json").is_symlink()
@@ -4481,7 +4656,8 @@ def main(argv: List[str]) -> int:
         # 플러그인 첫 설치 직후(훅이 아직 안 돌았을 때) 스킬 폴더의 스크립트를 직접 불러도 고정 링크가 생기게 한다.
         # 멀쩡한 링크는 옮기지 않는다(저장소 사본을 시험으로 돌려도 지금 쓰는 설치본을 가리키는 링크가 그대로).
         with contextlib.suppress(Exception):
-            P0 = default_paths([safe_cwd(), os.environ.get("CLAUDE_PROJECT_DIR") or ""])
+            cwd0 = safe_cwd()
+            P0 = default_paths(cloud_starts(cwd0) + cloud_starts(os.environ.get("CLAUDE_PROJECT_DIR") or "", cwd0))
             if P0 is not None and P0.plugin:
                 ensure_runtime(P0)
                 ensure_tool_link(P0, only_missing=True)

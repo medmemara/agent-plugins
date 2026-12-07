@@ -86,6 +86,23 @@ codex plugin add issue-notes@agent-plugins
 3. `/hooks`를 열고 이 플러그인의 훅 5개(SessionStart, UserPromptSubmit, PostToolUse, Stop, SessionEnd)를 모두 신뢰(trust)한다. Codex 는 신뢰하지 않은 플러그인 훅을 조용히 건너뛴다.
 4. 그래도 훅이 안 돌면 `~/.codex/config.toml`의 `[features]`에서 `hooks`가 꺼져 있지 않은지 본다(`hooks = true`). 예전의 `plugin_hooks` 설정은 지금 Codex 에 없다.
 
+## 클라우드 세션 (Claude Code on the web, 프로젝트 스레드)
+
+클라우드 세션은 내 컴퓨터의 설치를 쓰지 않는다. 저장소 설정(`enabledPlugins`)만으로는 실리지 않는다.
+
+1. 이 저장소를 claude.ai 의 [Customize > Plugins](https://claude.ai/customize/plugins)에 목록(marketplace)으로 더하고 `issue-notes`를 켠다. 그러면 클라우드 세션이 시작할 때 받아 온다.
+2. 켜기는 로컬과 같다. 저장소의 `.claude/settings.json`(커밋한 것)이 켠 곳에서만 일한다.
+
+클라우드에서 다른 점(`CLAUDE_CODE_REMOTE=true`와 `CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE`이 둘 다 있을 때만. 로컬 동작은 그대로):
+
+- 프로젝트 스레드처럼 저장소 위 폴더(예: `/home/claude`)에서 시작해도 바로 아래의 켠 저장소를 찾는다. 링크로 둔 폴더는 보지 않는다.
+  - 켠 저장소가 여럿이면 보통 이름 순서로 처음 것을 고른다(세션 시작 훅은 저장소 위 폴더에서 돈다). 그 세션은 끝까지 그 저장소에 묶인다. 다른 켠 저장소의 노트 수정은 점검 신호로 세지 못해서 `checkpoint`로 닫는다.
+- 작업 공간이 끝나면 사라진다. 그래서 세션 시작과 턴 끝 안내가 노트를 작업 브랜치에 커밋·푸시하라고 알린다.
+- 기록 담당(keeper)을 만들지 않는다. 사용자 폴더가 세션마다 새로 생겨서 부를 수 없기 때문이다. 노트는 메인 에이전트가 직접 쓴다.
+- `AGENTS.local.md`, `.local/agent-context/`는 그 세션에만 있다. 그래서 `add-rule`로 넣은 개인 규칙, `checkpoint candidate` 후보, 점검 없이 끝난 기록, 정리 주기는 다음 세션에 이어지지 않는다. 다음에 볼 것은 노트에 쓴다.
+- 인덱스는 그 클론의 로컬 브랜치와 `origin/main`만 훑는다.
+- 다른 클라우드에서 같은 동작을 원하면 `ISSUE_NOTES_CLOUD=1`을 준다(`0`이면 끈다).
+
 ## 설치 뒤 첫 세션
 
 기록 담당 정의 파일은 SessionStart 훅이 만든다.
