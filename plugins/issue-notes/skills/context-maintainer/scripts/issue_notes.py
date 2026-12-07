@@ -1957,8 +1957,9 @@ def personal_context(P: Paths, tool: str) -> str:
     skills = ", ".join(f"`{P.skills / s / 'SKILL.md'}`" for s in SKILLS[:2])
     if tool == "codex":
         head = (f"[개인 지침] Codex는 `{P.local_md}`(개인, git 제외)를 직접 읽지 않아서 훅이 넣습니다. "
-                f"절차가 필요하면 이 스킬 파일을 읽으세요: {skills}. 기록은 사용자 지정 에이전트 "
-                f"`{CODEX_KEEPER}`에게 맡깁니다.")
+                f"절차가 필요하면 이 스킬 파일을 읽으세요: {skills}. "
+                + ("기록은 직접 씁니다(클라우드에는 기록 담당이 없습니다)." if cloud_session()
+                   else f"기록은 사용자 지정 에이전트 `{CODEX_KEEPER}`에게 맡깁니다."))
     else:
         head = (f"[개인 지침] Claude 가 이 checkout 에서 개인 지침을 스스로 읽지 않아서 훅이 넣습니다. "
                 f"정본: `{P.local_md}`.")
@@ -1987,8 +1988,10 @@ CLOUD_STOP_NOTE = "클라우드라 기록 담당 없이 직접 쓰고, 노트는
 
 
 def review_note(days: int) -> str:
+    who = "직접 context-maintainer의 '정리 패스'를 하세요" if cloud_session() \
+        else "기록 담당에게 context-maintainer의 '정리 패스'를 맡기세요"
     return (f"[이슈 노트] 맥락 정리 시기입니다(마지막 정리 {days}일 전). 사용자의 주 작업을 먼저 끝내고, "
-            "끝에 기록 담당에게 context-maintainer의 '정리 패스'를 맡기세요. 읽기 전용 요청이면 건너뛰세요.")
+            f"끝에 {who}. 읽기 전용 요청이면 건너뛰세요.")
 
 
 # ---------------------------------------------------------------- 훅 처리
