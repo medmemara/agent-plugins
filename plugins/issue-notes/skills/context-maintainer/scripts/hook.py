@@ -8,7 +8,7 @@
 
 빠른 판정: 세션 폴더(Claude 는 CLAUDE_PROJECT_DIR, Codex 는 훅 프로세스 폴더)의 checkout 과 그 메인 체크아웃의
 .claude/settings.local.json, .claude/settings.json, .codex/config.toml 중 하나에 "issue-notes@" 글자가 있는가.
-클라우드 세션(CLAUDE_CODE_REMOTE=true 또는 ISSUE_NOTES_CLOUD=1)이 저장소 위 폴더에서 시작했으면 바로 아래의 checkout 들도 본다.
+클라우드 세션(CLAUDE_CODE_REMOTE=true 와 CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE, 또는 ISSUE_NOTES_CLOUD=1)이 저장소 위 폴더에서 시작했으면 바로 아래의 checkout 들도 본다.
 """
 import json
 import os
@@ -68,7 +68,8 @@ def cloud_session():
     forced = (os.environ.get("ISSUE_NOTES_CLOUD") or "").strip().lower()
     if forced:
         return forced in ("1", "true", "yes")
-    return (os.environ.get("CLAUDE_CODE_REMOTE") or "").strip().lower() in ("1", "true")
+    return ((os.environ.get("CLAUDE_CODE_REMOTE") or "").strip().lower() in ("1", "true")
+            and bool((os.environ.get("CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE") or "").strip()))
 
 
 def checkout_enabled(top):
