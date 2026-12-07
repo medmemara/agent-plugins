@@ -524,7 +524,7 @@ def is_within(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
         return True
-    except ValueError:
+    except (ValueError, OSError, RuntimeError):
         return False
 
 
@@ -2254,7 +2254,9 @@ def claude_reads_local(P: Paths, top: Path) -> bool:
 def on_session_start(P: Paths, tool: str, data: Dict) -> Optional[Dict]:
     cwd = Path(data.get("cwd") or os.getcwd())
     ok, top = in_repo(P, cwd)
-    above = False
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
+    # 세션이 저장소 위 폴더에서 시작했나(지금 cd 로 저장소 안에 있어도). 그러면 Claude 는 저장소 지침을 스스로 못 읽었다
+    above = tool == "claude" and cloud_session() and bool(project) and checkout_top(Path(project)) is None
     if not ok and cloud_session():      # 저장소 위 폴더에서 시작한 클라우드 세션: 찾은 메인 체크아웃에서 시작한 것으로 본다
         cwd = P.main
         ok, top = in_repo(P, cwd)
@@ -2512,6 +2514,15 @@ def dispatch_hook(P: Paths, tool: str, event: str, data: Dict) -> Optional[Dict]
     return None
 
 
+def cloud_pin_file(sid: object) -> Optional[Path]:
+    """클라우드 세션이 저장소 위 폴더에서 시작했을 때 처음 고른 저장소를 적어 두는 파일(세션마다 하나).
+    사용자 폴더 아래라 컨테이너와 같이 사라진다."""
+    if not sid:
+        return None
+    home = Path(os.environ.get("ISSUE_NOTES_AGENT_HOME") or Path.home())
+    return home / ".cache" / "issue-notes" / "cloud-sessions" / re.sub(r"[^A-Za-z0-9_.-]", "_", str(sid))
+
+
 def hook_starts(tool: str, data: Dict) -> List[str]:
     """플러그인 모양에서 메인 체크아웃을 찾을 폴더 순서. 세션이 시작한 저장소에 묶는다.
     Claude 는 세션을 시작한 폴더(CLAUDE_PROJECT_DIR)만 본다. 켠 저장소에서 시작한 세션만 다루고(도중에 cd 로 켠 저장소 밖에
@@ -2521,7 +2532,12 @@ def hook_starts(tool: str, data: Dict) -> List[str]:
     클라우드 세션이 저장소 위 폴더에서 시작했으면 바로 아래의 checkout 들도 본다(cloud_starts)."""
     project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
     if tool == "claude":
-        return cloud_starts(project or safe_cwd(), safe_cwd())
+        starts = cloud_starts(project or safe_cwd(), safe_cwd())
+        pin = cloud_pin_file(data.get("session_id")) if len(starts) > 1 else None
+        stored = read_text(pin).strip() if pin is not None else ""
+        if stored and stored in starts:
+            return [stored]             # 세션 도중 cd 로 다른 켠 저장소에 들어가도 처음 고른 저장소에 묶는다
+        return starts
     return cloud_starts(safe_cwd())     # 도구 훅 입력의 cwd 는 명령의 작업 폴더(다른 저장소일 수 있다)라 쓰지 않는다
 
 
@@ -2536,7 +2552,15 @@ def run_hook(tool: str) -> int:
         if not isinstance(data, dict):
             data = {}
         event = str(data.get("hook_event_name") or "")
-        P = default_paths(hook_starts(tool, data), tool)
+        starts = hook_starts(tool, data)
+        P = default_paths(starts, tool)
+        if P is not None and len(starts) > 1 and tool == "claude":
+            pin = cloud_pin_file(data.get("session_id"))
+            if pin is not None and not pin.exists():
+                with contextlib.suppress(OSError):
+                    pin.parent.mkdir(parents=True, exist_ok=True)
+                    pin.write_text(next((s for s in starts[1:] if git_main(Path(s)) == P.main), str(P.main)),
+                                   encoding="utf-8")
         if P is not None and not runtime_ok(P):
             P = None                    # 실행 기록 폴더가 저장소 밖을 가리킨다: 아무것도 쓰지 않는다
         if P is not None:
@@ -3603,7 +3627,7 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         cenv = dict(penv, ISSUE_NOTES_AGENT_HOME=str(home3), CLAUDE_PLUGIN_ROOT=str(plug), CLAUDE_PROJECT_DIR=str(cpar))
         cenv.pop("CLAUDE_CODE_REMOTE", None)
 
-        def chook(payload: Dict, cloud: Optional[str]) -> subprocess.CompletedProcess:
+        def chook(payload: Dict, cloud: Optional[str], where: Optional[Path] = None) -> subprocess.CompletedProcess:
             e = dict(cenv)
             e.pop("CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE", None)
             if cloud in (None, "remote-only"):  # 실제 환경 변수로 판정(remote-only: 내 컴퓨터의 원격 조종 모양)
@@ -3613,7 +3637,7 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
                     e["CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE"] = "cloud_default"
             else:
                 e["ISSUE_NOTES_CLOUD"] = cloud
-            return subprocess.run(["/bin/sh", "-c", plugin_hook_command("claude")], cwd=str(cpar), input=json.dumps(
+            return subprocess.run(["/bin/sh", "-c", plugin_hook_command("claude")], cwd=str(where or cpar), input=json.dumps(
                 dict({"session_id": "cl1", "cwd": str(cpar)}, **payload)), capture_output=True, text=True, env=e, timeout=120)
         local = chook({"hook_event_name": "SessionStart", "source": "startup"}, "0")
         check(local.returncode == 0 and local.stdout.strip() == "" and not (cm / ".local").exists()
@@ -3641,6 +3665,10 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         check((cm / "CLAUDE.local.md").is_symlink() and "CLOUD_RULE_MARK" in cctx and COMPACT_NOTE_CLOUD in cctx
               and COMPACT_NOTE not in cctx,
               "클라우드: 압축 뒤에도 개인 지침·인덱스를 다시 넣음(Claude 가 저장소 위에서 시작해 스스로 못 읽는다)")
+        cc2 = chook({"hook_event_name": "SessionStart", "source": "compact", "cwd": str(cm)}, "1", cm)
+        cctx2 = ((json.loads(cc2.stdout or "{}").get("hookSpecificOutput") or {}).get("additionalContext") or "")
+        check("CLOUD_RULE_MARK" in cctx2,
+              "클라우드: cd 로 저장소 안에 들어간 뒤 압축돼도 개인 지침을 다시 넣음(세션 시작 폴더로 판단)")
         sctx = ((json.loads(cst.stdout or "{}").get("hookSpecificOutput") or {}).get("additionalContext") or "")
         check(CLOUD_STOP_NOTE in sctx and "다음 세션부터" not in sctx,
               "클라우드: 턴 끝 점검이 직접 쓰기와 커밋·푸시를 알림(다음 세션 기록 담당 안내 없음)")
@@ -3655,6 +3683,21 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
               and preferred == [str(cpar), str(cm), str(cpar / "aaa not enabled")]
               and cloud_starts(str(cpar)) == [str(cpar)],
               "클라우드 후보 폴더: 저장소 밖일 때만 바로 아래 checkout 을 더함(지금 폴더가 든 것 먼저, 로컬은 그대로)")
+        zz = cpar / "zzz enabled"                     # 켠 저장소가 둘: 세션은 처음 고른 저장소에 묶인다
+        zz.mkdir()
+        run("git", "init", "-q", "-b", "main", cwd=zz)
+        (zz / ".claude").mkdir()
+        (zz / ".claude" / "settings.json").write_text(json.dumps({"enabledPlugins": {f"{PLUGIN_NAME}@agent-plugins": True}}))
+        chook({"session_id": "pin1", "hook_event_name": "UserPromptSubmit"}, "1")
+        chook({"session_id": "pin1", "hook_event_name": "PostToolUse", "tool_name": "Bash",
+               "tool_input": {"command": "ls"}, "cwd": str(zz)}, "1", zz)
+        PC = Paths(cm.resolve(), home3, models, plug)
+        pinned = json.loads(read_text(state_path(PC, "claude", "pin1")) or "{}")
+        fresh_z = chook({"session_id": "pin2", "hook_event_name": "UserPromptSubmit", "cwd": str(zz)}, "1", zz)
+        check(((pinned.get("turn") or {}).get("tools") == 1) and not (zz / ".local" / "agent-context" / "state"
+                                                                   / "claude-pin1.json").exists()
+              and fresh_z.returncode == 0 and (zz / ".local" / "agent-context" / "state" / "claude-pin2.json").is_file(),
+              "클라우드: 켠 저장소가 여럿이면 세션은 처음 고른 저장소에 묶이고, 새 세션은 지금 폴더의 저장소를 고름")
         mf = tmp / "mode.md"
         mf.write_text("a\n")
         os.chmod(mf, 0o644)
